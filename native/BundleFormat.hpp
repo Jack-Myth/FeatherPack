@@ -15,6 +15,8 @@ enum class EntryKind : std::uint8_t {
     NativeModule = 2,
     SharedBinary = 3,
     Asset = 4,
+    EntryAot = 5,
+    ScriptAot = 6,
 };
 
 struct BundleInputEntry {

@@ -1,6 +1,7 @@
 param(
     [string]$Output = "out\featherpack.exe",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Aot
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,13 +33,18 @@ try {
     }
 
     Write-Host "[build-self] Self-packing FeatherPack -> $Output ..."
-    & (Join-Path $Root "featherpack.cmd") `
-        "scripts\main.fe" `
-        -o $Output `
-        --modules "build" `
-        --add-asset "build\featherpack-stub.exe" `
-        --add-asset "build\featherpack-stub-gui.exe" `
-        -v
+    $packArgs = @(
+        "scripts\main.fe",
+        "-o", $Output,
+        "--modules", "build",
+        "--add-asset", "build\featherpack-stub.exe",
+        "--add-asset", "build\featherpack-stub-gui.exe",
+        "-v"
+    )
+    if ($Aot) {
+        $packArgs += "--aot"
+    }
+    & (Join-Path $Root "featherpack.cmd") @packArgs
 
     if ($LASTEXITCODE -ne 0) {
         throw "Self-packing failed with exit code $LASTEXITCODE"

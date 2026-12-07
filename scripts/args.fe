@@ -5,6 +5,9 @@ export class PackOptions {
     var Output: string = "";
     var ModuleDirs: dynamic;
     var StubPath: string = "";
+    var FeathercPath: string = "";
+    var Aot: bool = false;
+    var Cpu: string = "generic";
     var Gui: bool = false;
     var Verbose: bool = false;
     var Help: bool = false;
@@ -30,6 +33,9 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  -o, --output <path>       Output executable path (default: <entry-stem>.exe)");
     stdio.Console.PrintLine("  --modules <dir>           Feather modules directory containing *.felib.dll (repeatable)");
     stdio.Console.PrintLine("  --stub <path>             Custom stub executable path");
+    stdio.Console.PrintLine("  --aot                     Compile scripts to native AOT (.fnc) via featherc");
+    stdio.Console.PrintLine("  --cpu <generic|v3|native> Target x86-64 ISA level for --aot (default: generic)");
+    stdio.Console.PrintLine("  --featherc <path>         Custom featherc executable path for --aot");
     stdio.Console.PrintLine("  --gui                     Use Windows GUI subsystem stub (no console window)");
     stdio.Console.PrintLine("  --add-module <name>       Include an extra native module by bare name (repeatable)");
     stdio.Console.PrintLine("  --add-binary <file>       Include an extra DLL/shared binary (repeatable)");
@@ -54,6 +60,20 @@ export def ParseArgs(args: Array<string>): PackOptions {
             return opts;
         } else if (arg == "--gui") {
             opts.Gui = true;
+        } else if (arg == "--aot") {
+            opts.Aot = true;
+        } else if (arg == "--cpu") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --cpu");
+            }
+            opts.Cpu = args[i];
+        } else if (arg == "--featherc") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --featherc");
+            }
+            opts.FeathercPath = args[i];
         } else if (arg == "-v" || arg == "--verbose") {
             opts.Verbose = true;
         } else if (arg == "-o" || arg == "--output") {

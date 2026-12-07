@@ -24,6 +24,7 @@ FeatherIncArgs = [
   '-I' + FeatherBuild + '/include',
   '-DFEATHER_STATIC',
   '-DFEATHERPACK_DEFAULT_MODULES_DIR="' + FeatherBuild + '/modules"',
+  '-DFEATHERPACK_DEFAULT_FEATHERC="' + FeatherBuild + '/featherc.exe"',
 ]
 
 FeatherLibPath = FeatherBuild + '/libfeather.a'

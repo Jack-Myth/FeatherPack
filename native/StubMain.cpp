@@ -1,6 +1,10 @@
 #include "BundleFormat.hpp"
 #include "NativeLoader.hpp"
 
+#include <Feather/Config.h>
+#if FEATHER_ENABLE_AOT
+#include <Feather/Aot.h>
+#endif
 #include <Feather/FileModulePath.hpp>
 #include <Feather/Import.h>
 #include <Feather/Program.h>
@@ -64,10 +68,14 @@ std::string NormalizeRelativeId(std::string_view CallerId, std::string_view Spec
 struct BundleData {
     std::uint64_t ContentHash = 0;
     std::string EntryId;
+    bool EntryIsAot = false;
     std::span<const std::uint8_t> EntryBytecode;
+    std::filesystem::path EntryAotPath;
     std::map<std::string, std::span<const std::uint8_t>> ScriptModules;
+    std::map<std::string, std::filesystem::path> ScriptAotPaths;
     std::filesystem::path CacheRoot;
     std::filesystem::path ModulesDir;
+    std::filesystem::path AotDir;
 };
 
 void WriteBytesFile(const std::filesystem::path& Path, std::span<const std::uint8_t> Data) {
@@ -101,15 +109,25 @@ BundleData PrepareBundle(const BundleView& View) {
     Data.ContentHash = View.ContentHash;
 
     bool NeedsDiskExtract = false;
+    bool HasEntry = false;
     for (const auto& Entry : View.Entries) {
         switch (Entry.Kind) {
         case EntryKind::EntryScript:
             Data.EntryId = Entry.Path;
+            Data.EntryIsAot = false;
             Data.EntryBytecode = Entry.Data;
+            HasEntry = true;
+            break;
+        case EntryKind::EntryAot:
+            Data.EntryId = Entry.Path;
+            Data.EntryIsAot = true;
+            HasEntry = true;
+            NeedsDiskExtract = true;
             break;
         case EntryKind::ScriptModule:
             Data.ScriptModules.emplace(Entry.Path, Entry.Data);
             break;
+        case EntryKind::ScriptAot:
         case EntryKind::NativeModule:
         case EntryKind::SharedBinary:
         case EntryKind::Asset:
@@ -118,24 +136,39 @@ BundleData PrepareBundle(const BundleView& View) {
         }
     }
 
-    if (Data.EntryBytecode.empty()) {
+    if (!HasEntry) {
         throw std::runtime_error("bundle contains no entry script");
     }
 
     if (NeedsDiskExtract) {
         Data.CacheRoot = ResolveCacheBaseDir() / HexHash64(View.ContentHash);
         Data.ModulesDir = Data.CacheRoot / "modules";
+        Data.AotDir = Data.CacheRoot / "aot";
         auto ReadyMarker = Data.CacheRoot / ".ready";
+        bool NeedExtract = !std::filesystem::is_regular_file(ReadyMarker);
 
-        if (!std::filesystem::is_regular_file(ReadyMarker)) {
+        if (NeedExtract) {
             std::filesystem::create_directories(Data.ModulesDir);
-            for (const auto& Entry : View.Entries) {
-                if (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary) {
-                    WriteBytesFile(Data.ModulesDir / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
-                } else if (Entry.Kind == EntryKind::Asset) {
-                    WriteBytesFile(Data.CacheRoot / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
-                }
+        }
+
+        std::size_t AotModuleIndex = 0;
+        for (const auto& Entry : View.Entries) {
+            if (Entry.Kind == EntryKind::EntryAot) {
+                auto Target = Data.AotDir / "entry.fnc";
+                Data.EntryAotPath = Target;
+                if (NeedExtract) WriteBytesFile(Target, Entry.Data);
+            } else if (Entry.Kind == EntryKind::ScriptAot) {
+                auto Target = Data.AotDir / ("mod_" + std::to_string(AotModuleIndex++) + ".fnc");
+                Data.ScriptAotPaths.emplace(Entry.Path, Target);
+                if (NeedExtract) WriteBytesFile(Target, Entry.Data);
+            } else if (NeedExtract && (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary)) {
+                WriteBytesFile(Data.ModulesDir / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
+            } else if (NeedExtract && Entry.Kind == EntryKind::Asset) {
+                WriteBytesFile(Data.CacheRoot / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
             }
+        }
+
+        if (NeedExtract) {
             WriteBytesFile(ReadyMarker, {});
         }
 
@@ -168,6 +201,13 @@ public:
         });
     }
 
+#if FEATHER_ENABLE_AOT
+    void SetEntryImage(std::shared_ptr<const Aot::NativeImage> Image) {
+        EntryImage = std::move(Image);
+        if (EntryImage) EntryImage->Bind(Machine);
+    }
+#endif
+
     void RunWorker(std::vector<std::string> Paths, NativeModuleGuid Owner,
                    void* State, const WorkerMain& Main) const override {
         if (!EntryProgram) throw std::logic_error("bundle host has no entry program for worker VM");
@@ -176,6 +216,9 @@ public:
         WorkerVm.SetScriptArgs(Machine.GetScriptArgs());
         WorkerVm.SetJitMode(WorkerJitMode);
         auto Loader = std::make_shared<BundleModuleLoader>(WorkerVm, Bundle, WorkerNative, EntryProgram);
+#if FEATHER_ENABLE_AOT
+        Loader->SetEntryImage(EntryImage);
+#endif
 
         struct Guard {
             BundleModuleLoader& L;
@@ -256,7 +299,7 @@ private:
             }
             // Check bundled bare-name script modules (e.g. "delegate").
             std::string BareId(Specifier);
-            if (Bundle.ScriptModules.contains(BareId)) {
+            if (Bundle.ScriptModules.contains(BareId) || Bundle.ScriptAotPaths.contains(BareId)) {
                 return LoadScriptById(BareId, true);
             }
             return Value::Error("bundled module not found: " + std::string(Specifier));
@@ -275,15 +318,30 @@ private:
             auto Res = Machine.InitializeModule(Id, Found->second.Initializer);
             return Res.IsError() ? Res : Machine.GetModuleNamespace(Id);
         }
-        auto It = Bundle.ScriptModules.find(Id);
-        if (It == Bundle.ScriptModules.end()) {
-            return Value::Error("bundled script module not found: " + Id);
+
+        CompiledProgram Program;
+#if FEATHER_ENABLE_AOT
+        std::shared_ptr<const Aot::NativeImage> Image;
+        if (auto AotIt = Bundle.ScriptAotPaths.find(Id); AotIt != Bundle.ScriptAotPaths.end()) {
+            Image = Aot::NativeImage::Load(AotIt->second);
+            Program = Image->Program;
+        } else
+#endif
+        {
+            auto It = Bundle.ScriptModules.find(Id);
+            if (It == Bundle.ScriptModules.end()) {
+                return Value::Error("bundled script module not found: " + Id);
+            }
+            Program = DeserializeProgram(It->second);
         }
-        auto Program = DeserializeProgram(It->second);
+
         if (Program.UsesQuickOperators) {
             throw std::runtime_error("module " + Id + " uses unsupported quick operators");
         }
         Program.LoadInto(Machine, Id);
+#if FEATHER_ENABLE_AOT
+        if (Image) Image->Bind(Machine, Id);
+#endif
         auto [InsertedIt, _] = Cache.emplace(Id, std::move(Program));
         if (!Initialize) return Machine.GetModuleNamespace(Id);
         auto Res = Machine.InitializeModule(Id, InsertedIt->second.Initializer);
@@ -294,6 +352,9 @@ private:
     const BundleData& Bundle;
     NativeLoader& Native;
     const CompiledProgram* EntryProgram = nullptr;
+#if FEATHER_ENABLE_AOT
+    std::shared_ptr<const Aot::NativeImage> EntryImage;
+#endif
     JitMode WorkerJitMode = JitMode::Auto;
     NativeModuleGuid WorkerOwner{};
     void* WorkerState = nullptr;
@@ -318,7 +379,22 @@ int RunStub(std::vector<std::string> ScriptArgs) {
         auto View = ParseBundle(RawBundle);
         auto Bundle = PrepareBundle(View);
 
-        auto EntryProgram = DeserializeProgram(Bundle.EntryBytecode);
+        CompiledProgram EntryProgram;
+#if FEATHER_ENABLE_AOT
+        std::shared_ptr<const Aot::NativeImage> EntryImage;
+        if (Bundle.EntryIsAot) {
+            EntryImage = Aot::NativeImage::Load(Bundle.EntryAotPath);
+            EntryProgram = EntryImage->Program;
+        } else
+#else
+        if (Bundle.EntryIsAot) {
+            throw std::runtime_error("this stub was built without AOT support");
+        }
+#endif
+        {
+            EntryProgram = DeserializeProgram(Bundle.EntryBytecode);
+        }
+
         if (EntryProgram.UsesQuickOperators) {
             throw std::runtime_error("entry script uses unsupported quick operators");
         }
@@ -328,6 +404,9 @@ int RunStub(std::vector<std::string> ScriptArgs) {
         Machine.SetScriptArgs(std::move(ScriptArgs));
 
         auto Loader = std::make_shared<BundleModuleLoader>(Machine, Bundle, Native, &EntryProgram);
+#if FEATHER_ENABLE_AOT
+        Loader->SetEntryImage(EntryImage);
+#endif
         struct Guard {
             BundleModuleLoader& L;
             NativeLoader& N;

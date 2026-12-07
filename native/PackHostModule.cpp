@@ -285,6 +285,8 @@ Value BytesToBuffer(Vm& Machine, std::span<const std::uint8_t> Bytes) {
 EntryKind ParseKind(std::string_view Name) {
     if (Name == "entry") return EntryKind::EntryScript;
     if (Name == "script") return EntryKind::ScriptModule;
+    if (Name == "entry-aot") return EntryKind::EntryAot;
+    if (Name == "script-aot") return EntryKind::ScriptAot;
     if (Name == "native") return EntryKind::NativeModule;
     if (Name == "binary") return EntryKind::SharedBinary;
     if (Name == "asset") return EntryKind::Asset;
@@ -297,6 +299,14 @@ void Export(NativeRegistry& Module) {
         return Value::String(FEATHERPACK_DEFAULT_MODULES_DIR);
 #else
         return Value::String(FileModulePath::ToUtf8(CurrentDllDirectory() / "modules"));
+#endif
+    });
+
+    Module.Function("DefaultFeathercPath", {T::String, {}}, [](NativeCallFrame&) {
+#ifdef FEATHERPACK_DEFAULT_FEATHERC
+        return Value::String(FEATHERPACK_DEFAULT_FEATHERC);
+#else
+        return Value::String(FileModulePath::ToUtf8(CurrentDllDirectory() / "featherc.exe"));
 #endif
     });
 

@@ -1,5 +1,6 @@
 import stdio;
 import os;
+import process;
 import text;
 import packhost;
 import cliArgs from "./args";
@@ -141,6 +142,27 @@ def ResolveDefaultStub(gui: bool): string {
     return packhost.DefaultStubPath(gui) as string;
 }
 
+def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem: string, bytecode): ByteBuffer {
+    var inPath = stdio.Paths.Join(tempDir, stem + ".fbc");
+    var outPath = stdio.Paths.Join(tempDir, stem + ".fnc");
+    stdio.IO.WriteAllBytes(inPath, bytecode as ByteBuffer);
+    var cmdArgs: Array<string> = array();
+    cmdArgs.Add("--aot");
+    cmdArgs.Add(inPath);
+    cmdArgs.Add("-o");
+    cmdArgs.Add(outPath);
+    cmdArgs.Add("--cpu=" + cpu);
+    var res = process.Run(feathercPath, cmdArgs);
+    if (res.ExitCode != 0) {
+        var detail = res.Stderr;
+        if (detail == "") {
+            detail = res.Stdout;
+        }
+        throw Error("featherc --aot failed for " + stem + ": " + detail);
+    }
+    return stdio.IO.ReadAllBytes(outPath);
+}
+
 export def Pack(opts: cliArgs.PackOptions) {
     if (opts.Entry == "") {
         throw Error("no entry script specified (use --help for usage)");
@@ -179,32 +201,71 @@ export def Pack(opts: cliArgs.PackOptions) {
     stdio.Console.PrintLine(text.Format("[FeatherPack] Analyzing & compiling: {}", opts.Entry));
     var analysis = packhost.AnalyzeAndCompile(opts.Entry, modulesSpec);
 
+    var feathercPath = opts.FeathercPath;
+    var aotTempDir = "";
+    if (opts.Aot) {
+        if (feathercPath == "") {
+            feathercPath = packhost.DefaultFeathercPath() as string;
+        }
+        if (!stdio.IO.Exists(feathercPath)) {
+            throw Error("featherc executable not found for --aot: " + feathercPath);
+        }
+        aotTempDir = stdio.Paths.Join(stdio.IO.TempDir(), "featherpack-aot-work");
+        stdio.IO.RemoveAll(aotTempDir);
+        stdio.IO.CreateDirectories(aotTempDir);
+        stdio.Console.PrintLine(text.Format("[FeatherPack] AOT compiling modules (--cpu={})...", opts.Cpu));
+    }
+
     var entries = array();
     var seenNatives: Array<string> = array();
     var seenBins: Array<string> = array();
     var seenAssets: Array<string> = array();
 
-    // 1. Entry script bytecode
-    var entryId = analysis.EntryId as string;
-    var entryBc = analysis.EntryBytecode;
-    entries.Add(MakeEntry("entry", entryId, entryBc));
-    if (opts.Verbose) {
-        stdio.Console.PrintLine(text.Format("  [entry]  {} ({})", entryId, FormatBytes(entryBc.Length as number)));
+    try {
+        // 1. Entry script (bytecode or AOT .fnc)
+        var entryId = analysis.EntryId as string;
+        var entryBc = analysis.EntryBytecode;
+        if (opts.Aot) {
+            var entryFnc = CompileAotBytecode(feathercPath, opts.Cpu, aotTempDir, "entry", entryBc);
+            entries.Add(MakeEntry("entry-aot", entryId, entryFnc));
+            if (opts.Verbose) {
+                stdio.Console.PrintLine(text.Format("  [entry-aot]  {} ({})", entryId, FormatBytes(entryFnc.Length)));
+            }
+        } else {
+            entries.Add(MakeEntry("entry", entryId, entryBc));
+            if (opts.Verbose) {
+                stdio.Console.PrintLine(text.Format("  [entry]  {} ({})", entryId, FormatBytes(entryBc.Length as number)));
+            }
+        }
+
+        // 2. Dependent script modules
+        var scripts = analysis.Scripts;
+        var i = 0;
+        while (i < scripts.Length) {
+            var s = scripts[i];
+            var sid = s.Id as string;
+            var sbc = s.Bytecode;
+            if (opts.Aot) {
+                var sfnc = CompileAotBytecode(feathercPath, opts.Cpu, aotTempDir, text.Format("mod_{}", i), sbc);
+                entries.Add(MakeEntry("script-aot", sid, sfnc));
+                if (opts.Verbose) {
+                    stdio.Console.PrintLine(text.Format("  [script-aot] {} ({})", sid, FormatBytes(sfnc.Length)));
+                }
+            } else {
+                entries.Add(MakeEntry("script", sid, sbc));
+                if (opts.Verbose) {
+                    stdio.Console.PrintLine(text.Format("  [script] {} ({})", sid, FormatBytes(sbc.Length as number)));
+                }
+            }
+            i = i + 1;
+        }
+    } finally {
+        if (aotTempDir != "") {
+            stdio.IO.RemoveAll(aotTempDir);
+        }
     }
 
-    // 2. Dependent script modules
-    var scripts = analysis.Scripts;
     var i = 0;
-    while (i < scripts.Length) {
-        var s = scripts[i];
-        var sid = s.Id as string;
-        var sbc = s.Bytecode;
-        entries.Add(MakeEntry("script", sid, sbc));
-        if (opts.Verbose) {
-            stdio.Console.PrintLine(text.Format("  [script] {} ({})", sid, FormatBytes(sbc.Length as number)));
-        }
-        i = i + 1;
-    }
 
     // 3. Discovered native modules
     var natives = analysis.NativeModules;
