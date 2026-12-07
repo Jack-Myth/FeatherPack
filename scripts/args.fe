@@ -1,0 +1,111 @@
+import stdio;
+
+export class PackOptions {
+    var Entry: string = "";
+    var Output: string = "";
+    var ModuleDirs: dynamic;
+    var StubPath: string = "";
+    var Gui: bool = false;
+    var Verbose: bool = false;
+    var Help: bool = false;
+    var ExtraModules: dynamic;
+    var ExtraBinaries: dynamic;
+    var Assets: dynamic;
+
+    def PackOptions() {
+        this.ModuleDirs = array();
+        this.ExtraModules = array();
+        this.ExtraBinaries = array();
+        this.Assets = array();
+    }
+}
+
+export def PrintUsage() {
+    stdio.Console.PrintLine("FeatherPack - Single-file executable bundler for Feather");
+    stdio.Console.PrintLine("");
+    stdio.Console.PrintLine("Usage:");
+    stdio.Console.PrintLine("  featherpack <entry.fe> -o <output.exe> [options]");
+    stdio.Console.PrintLine("");
+    stdio.Console.PrintLine("Options:");
+    stdio.Console.PrintLine("  -o, --output <path>       Output executable path (default: <entry-stem>.exe)");
+    stdio.Console.PrintLine("  --modules <dir>           Feather modules directory containing *.felib.dll (repeatable)");
+    stdio.Console.PrintLine("  --stub <path>             Custom stub executable path");
+    stdio.Console.PrintLine("  --gui                     Use Windows GUI subsystem stub (no console window)");
+    stdio.Console.PrintLine("  --add-module <name>       Include an extra native module by bare name (repeatable)");
+    stdio.Console.PrintLine("  --add-binary <file>       Include an extra DLL/shared binary (repeatable)");
+    stdio.Console.PrintLine("  --add-asset <src[=dest]>  Include a file or directory as bundled asset (repeatable)");
+    stdio.Console.PrintLine("  -v, --verbose             Print detailed bundle manifest");
+    stdio.Console.PrintLine("  -h, --help                Show this help message");
+}
+
+export def ParseArgs(args: Array<string>): PackOptions {
+    var opts = PackOptions();
+    var moduleDirs = array();
+    var extraModules = array();
+    var extraBinaries = array();
+    var assets = array();
+
+    var i = 0;
+    var count = args.Length;
+    while (i < count) {
+        var arg = args[i];
+        if (arg == "-h" || arg == "--help") {
+            opts.Help = true;
+            return opts;
+        } else if (arg == "--gui") {
+            opts.Gui = true;
+        } else if (arg == "-v" || arg == "--verbose") {
+            opts.Verbose = true;
+        } else if (arg == "-o" || arg == "--output") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for " + arg);
+            }
+            opts.Output = args[i];
+        } else if (arg == "--modules") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --modules");
+            }
+            moduleDirs.Add(args[i]);
+        } else if (arg == "--stub") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --stub");
+            }
+            opts.StubPath = args[i];
+        } else if (arg == "--add-module") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --add-module");
+            }
+            extraModules.Add(args[i]);
+        } else if (arg == "--add-binary") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --add-binary");
+            }
+            extraBinaries.Add(args[i]);
+        } else if (arg == "--add-asset") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --add-asset");
+            }
+            assets.Add(args[i]);
+        } else if (arg.StartsWith("-")) {
+            throw Error("unknown option: " + arg);
+        } else {
+            if (opts.Entry != "") {
+                throw Error("multiple entry scripts specified: " + arg);
+            }
+            opts.Entry = arg;
+        }
+        i = i + 1;
+    }
+
+    opts.ModuleDirs = moduleDirs;
+    opts.ExtraModules = extraModules;
+    opts.ExtraBinaries = extraBinaries;
+    opts.Assets = assets;
+    return opts;
+}

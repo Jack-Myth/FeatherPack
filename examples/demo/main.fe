@@ -1,0 +1,21 @@
+import stdio;
+import os;
+import greeter from "./greeter";
+
+def main() {
+    var args = os.Args();
+    var target = "Feather";
+    if (args.Length > 0) {
+        target = args[0];
+    }
+    stdio.Console.PrintLine(greeter.Greet(target));
+
+    var bundleDir = os.GetEnv("FEATHER_BUNDLE_DIR");
+    if (bundleDir != "") {
+        var bannerPath = stdio.Paths.Join(bundleDir, "banner.txt");
+        if (stdio.IO.Exists(bannerPath)) {
+            stdio.Console.PrintLine("Asset: " + stdio.IO.ReadAllText(bannerPath));
+        }
+    }
+    os.SetExitCode(0);
+}

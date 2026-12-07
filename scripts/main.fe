@@ -1,0 +1,29 @@
+import vm;
+import os;
+import stdio;
+
+// Register local build directory so "import packhost;" resolves automatically.
+var modulePaths = vm.GetModulePaths();
+var envPackHostDir = os.GetEnv("FEATHERPACK_BIN_DIR");
+if (envPackHostDir != "") {
+    modulePaths.Add(envPackHostDir);
+}
+modulePaths.Add("./build");
+vm.SetModulePaths(modulePaths);
+
+import cliArgs from "./args";
+import bundler from "./bundler";
+
+def main() {
+    try {
+        var opts = cliArgs.ParseArgs(os.Args());
+        if (opts.Help) {
+            cliArgs.PrintUsage();
+            return;
+        }
+        bundler.Pack(opts);
+    } catch (err) {
+        stdio.Console.PrintErrorLine("featherpack: " + err.message);
+        os.SetExitCode(1);
+    }
+}

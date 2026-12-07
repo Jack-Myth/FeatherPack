@@ -1,0 +1,1 @@
+Packed inside PE RT_RCDATA by FeatherPack!

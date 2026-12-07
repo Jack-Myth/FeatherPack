@@ -1,0 +1,6 @@
+option('feather_root', type : 'string',
+  value : 'C:/Users/JackMyth/Documents/ProjectFeather',
+  description : 'Path to ProjectFeather source tree')
+option('feather_build', type : 'string',
+  value : 'C:/Users/JackMyth/Documents/ProjectFeather/build/release',
+  description : 'Path to ProjectFeather build directory containing libfeather.a')

@@ -1,0 +1,7 @@
+import math;
+import text;
+
+export def Greet(name: string): string {
+    var score = math.Round(math.Pi * 100) / 100;
+    return text.Format("Hello, {}! Pi ~= {}", name, score);
+}
