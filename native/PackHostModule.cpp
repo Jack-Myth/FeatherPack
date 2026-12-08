@@ -380,12 +380,16 @@ void Export(NativeRegistry& Module) {
     });
 
     Module.Function("BuildBundle",
-                    {T::Unspecified, {{"entries", T::Dynamic}}},
+                    {T::Unspecified, {{"entries", T::Dynamic}, {"compressionLevel", T::Number, Value::Number(0)}}},
                     [](NativeCallFrame& Frame) -> Value {
         try {
             const auto& Arg = Frame.Argument(0);
             if (!Arg.IsScriptObject() || !Arg.AsScriptObject()->IsArray()) {
                 return Value::Error("BuildBundle expects an array of entry objects");
+            }
+            int Level = static_cast<int>(Frame.ArgumentOrDefault(1).AsNumber());
+            if (Level < 0 || Level > 22) {
+                return Value::Error("compressionLevel must be between 0 and 22");
             }
             auto* Arr = Arg.AsScriptObject();
             std::vector<BundleInputEntry> Entries;
@@ -414,7 +418,7 @@ void Export(NativeRegistry& Module) {
                 Entries.push_back(std::move(Entry));
             }
 
-            auto Serialized = SerializeBundle(Entries);
+            auto Serialized = SerializeBundle(Entries, Level);
             return BytesToBuffer(Frame.Machine(), Serialized);
         } catch (const std::exception& Err) {
             return Value::Error(Err.what());

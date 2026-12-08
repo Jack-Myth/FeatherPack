@@ -1,2 +1,4 @@
 build/
 out/
+/subprojects/*
+!/subprojects/*.wrap

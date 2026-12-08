@@ -8,6 +8,7 @@ export class PackOptions {
     var FeathercPath: string = "";
     var Aot: bool = false;
     var Cpu: string = "generic";
+    var CompressionLevel: number = 9;
     var Gui: bool = false;
     var Verbose: bool = false;
     var Help: bool = false;
@@ -36,6 +37,8 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --aot                     Compile scripts to native AOT (.fnc) via featherc");
     stdio.Console.PrintLine("  --cpu <generic|v3|native> Target x86-64 ISA level for --aot (default: generic)");
     stdio.Console.PrintLine("  --featherc <path>         Custom featherc executable path for --aot");
+    stdio.Console.PrintLine("  --compress <mode>         Zstd compression: none, fast, default, best (default: default)");
+    stdio.Console.PrintLine("  --no-compress             Disable bundle compression");
     stdio.Console.PrintLine("  --gui                     Use Windows GUI subsystem stub (no console window)");
     stdio.Console.PrintLine("  --add-module <name>       Include an extra native module by bare name (repeatable)");
     stdio.Console.PrintLine("  --add-binary <file>       Include an extra DLL/shared binary (repeatable)");
@@ -74,6 +77,25 @@ export def ParseArgs(args: Array<string>): PackOptions {
                 throw Error("missing value for --featherc");
             }
             opts.FeathercPath = args[i];
+        } else if (arg == "--no-compress") {
+            opts.CompressionLevel = 0;
+        } else if (arg == "--compress") {
+            i = i + 1;
+            if (i >= count) {
+                throw Error("missing value for --compress");
+            }
+            var mode = args[i];
+            if (mode == "none" || mode == "off" || mode == "0") {
+                opts.CompressionLevel = 0;
+            } else if (mode == "fast") {
+                opts.CompressionLevel = 3;
+            } else if (mode == "default" || mode == "normal") {
+                opts.CompressionLevel = 9;
+            } else if (mode == "best" || mode == "max") {
+                opts.CompressionLevel = 19;
+            } else {
+                throw Error("unknown --compress mode: " + mode + " (expected none, fast, default, best)");
+            }
         } else if (arg == "-v" || arg == "--verbose") {
             opts.Verbose = true;
         } else if (arg == "-o" || arg == "--output") {

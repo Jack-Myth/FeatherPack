@@ -19,6 +19,11 @@ enum class EntryKind : std::uint8_t {
     ScriptAot = 6,
 };
 
+enum class CompressionKind : std::uint8_t {
+    None = 0,
+    Zstd = 1,
+};
+
 struct BundleInputEntry {
     EntryKind Kind = EntryKind::Asset;
     std::string Path;
@@ -27,8 +32,10 @@ struct BundleInputEntry {
 
 struct BundleViewEntry {
     EntryKind Kind = EntryKind::Asset;
+    CompressionKind Compression = CompressionKind::None;
     std::string Path;
     std::span<const std::uint8_t> Data;
+    std::uint64_t RawSize = 0;
 };
 
 struct BundleView {
@@ -36,11 +43,15 @@ struct BundleView {
     std::vector<BundleViewEntry> Entries;
 };
 
-// Serialize entries into an FPK1 binary archive.
-std::vector<std::uint8_t> SerializeBundle(const std::vector<BundleInputEntry>& Entries);
+// Serialize entries into an FPK2 binary archive.
+// CompressionLevel == 0 disables compression; > 0 uses Zstd (e.g. 3=fast, 9=default, 19=best).
+std::vector<std::uint8_t> SerializeBundle(const std::vector<BundleInputEntry>& Entries, int CompressionLevel = 0);
 
-// Parse an FPK1 binary archive without copying payload bytes.
+// Parse an FPK1 or FPK2 binary archive without copying payload bytes.
 BundleView ParseBundle(std::span<const std::uint8_t> Bytes);
+
+// Decompress (or copy) a bundle entry into raw bytes.
+std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry);
 
 // Format a 64-bit hash as 16 lowercase hex characters.
 std::string HexHash64(std::uint64_t Value);

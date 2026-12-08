@@ -73,6 +73,7 @@ struct BundleData {
     std::filesystem::path EntryAotPath;
     std::map<std::string, std::span<const std::uint8_t>> ScriptModules;
     std::map<std::string, std::filesystem::path> ScriptAotPaths;
+    std::vector<std::unique_ptr<std::vector<std::uint8_t>>> OwnedBuffers;
     std::filesystem::path CacheRoot;
     std::filesystem::path ModulesDir;
     std::filesystem::path AotDir;
@@ -108,6 +109,25 @@ BundleData PrepareBundle(const BundleView& View) {
     BundleData Data;
     Data.ContentHash = View.ContentHash;
 
+    auto MaterializeSpan = [&](const BundleViewEntry& Entry) -> std::span<const std::uint8_t> {
+        if (Entry.Compression == CompressionKind::None) {
+            return Entry.Data;
+        }
+        auto Dec = std::make_unique<std::vector<std::uint8_t>>(DecompressEntry(Entry));
+        std::span<const std::uint8_t> ViewSpan(Dec->data(), Dec->size());
+        Data.OwnedBuffers.push_back(std::move(Dec));
+        return ViewSpan;
+    };
+
+    auto WriteEntryFile = [](const std::filesystem::path& Target, const BundleViewEntry& Entry) {
+        if (Entry.Compression == CompressionKind::None) {
+            WriteBytesFile(Target, Entry.Data);
+        } else {
+            auto Dec = DecompressEntry(Entry);
+            WriteBytesFile(Target, Dec);
+        }
+    };
+
     bool NeedsDiskExtract = false;
     bool HasEntry = false;
     for (const auto& Entry : View.Entries) {
@@ -115,7 +135,7 @@ BundleData PrepareBundle(const BundleView& View) {
         case EntryKind::EntryScript:
             Data.EntryId = Entry.Path;
             Data.EntryIsAot = false;
-            Data.EntryBytecode = Entry.Data;
+            Data.EntryBytecode = MaterializeSpan(Entry);
             HasEntry = true;
             break;
         case EntryKind::EntryAot:
@@ -125,7 +145,7 @@ BundleData PrepareBundle(const BundleView& View) {
             NeedsDiskExtract = true;
             break;
         case EntryKind::ScriptModule:
-            Data.ScriptModules.emplace(Entry.Path, Entry.Data);
+            Data.ScriptModules.emplace(Entry.Path, MaterializeSpan(Entry));
             break;
         case EntryKind::ScriptAot:
         case EntryKind::NativeModule:
@@ -156,15 +176,15 @@ BundleData PrepareBundle(const BundleView& View) {
             if (Entry.Kind == EntryKind::EntryAot) {
                 auto Target = Data.AotDir / "entry.fnc";
                 Data.EntryAotPath = Target;
-                if (NeedExtract) WriteBytesFile(Target, Entry.Data);
+                if (NeedExtract) WriteEntryFile(Target, Entry);
             } else if (Entry.Kind == EntryKind::ScriptAot) {
                 auto Target = Data.AotDir / ("mod_" + std::to_string(AotModuleIndex++) + ".fnc");
                 Data.ScriptAotPaths.emplace(Entry.Path, Target);
-                if (NeedExtract) WriteBytesFile(Target, Entry.Data);
+                if (NeedExtract) WriteEntryFile(Target, Entry);
             } else if (NeedExtract && (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary)) {
-                WriteBytesFile(Data.ModulesDir / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
+                WriteEntryFile(Data.ModulesDir / FileModulePath::FromUtf8(Entry.Path), Entry);
             } else if (NeedExtract && Entry.Kind == EntryKind::Asset) {
-                WriteBytesFile(Data.CacheRoot / FileModulePath::FromUtf8(Entry.Path), Entry.Data);
+                WriteEntryFile(Data.CacheRoot / FileModulePath::FromUtf8(Entry.Path), Entry);
             }
         }
 

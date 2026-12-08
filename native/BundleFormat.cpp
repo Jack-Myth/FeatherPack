@@ -1,5 +1,7 @@
 #include "BundleFormat.hpp"
 
+#include <zstd.h>
+
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -14,8 +16,10 @@
 namespace FeatherPack {
 namespace {
 
-constexpr char kMagic[4] = {'F', 'P', 'K', '1'};
-constexpr std::uint32_t kFormatVersion = 1;
+constexpr char kMagicV1[4] = {'F', 'P', 'K', '1'};
+constexpr char kMagicV2[4] = {'F', 'P', 'K', '2'};
+constexpr std::uint32_t kFormatVersionV1 = 1;
+constexpr std::uint32_t kFormatVersionV2 = 2;
 constexpr const wchar_t* kResourceName = L"FEATHER_BUNDLE";
 
 template<class T>
@@ -28,7 +32,7 @@ void AppendLe(std::vector<std::uint8_t>& Out, T Value) {
 template<class T>
 T ReadLe(std::span<const std::uint8_t> Bytes, std::size_t& Cursor) {
     if (Cursor + sizeof(T) > Bytes.size()) {
-        throw std::runtime_error("unexpected end of FPK1 bundle");
+        throw std::runtime_error("unexpected end of FPK bundle");
     }
     T Value = 0;
     for (std::size_t I = 0; I < sizeof(T); ++I) {
@@ -71,52 +75,99 @@ std::string HexHash64(std::uint64_t Value) {
     return Out;
 }
 
-std::vector<std::uint8_t> SerializeBundle(const std::vector<BundleInputEntry>& Entries) {
+std::vector<std::uint8_t> SerializeBundle(const std::vector<BundleInputEntry>& Entries, int CompressionLevel) {
+    struct PreparedEntry {
+        EntryKind Kind;
+        CompressionKind Compression;
+        std::string_view Path;
+        std::uint64_t RawSize;
+        std::vector<std::uint8_t> Compressed;
+        const std::vector<std::uint8_t>* StoredPtr;
+    };
+
+    std::vector<PreparedEntry> Prepared;
+    Prepared.reserve(Entries.size());
+
     // Header: 4 (magic) + 4 (version) + 8 (hash) + 4 (count) = 20 bytes
     std::size_t HeaderAndTableSize = 20;
     std::size_t TotalPayloadSize = 0;
+
     for (const auto& Entry : Entries) {
         if (Entry.Path.size() > std::numeric_limits<std::uint32_t>::max()) {
             throw std::runtime_error("bundle entry path too long");
         }
-        // kind(1) + pathLen(4) + path + offset(8) + size(8)
-        HeaderAndTableSize += 1 + 4 + Entry.Path.size() + 8 + 8;
-        TotalPayloadSize += Entry.Data.size();
+        PreparedEntry P{
+            Entry.Kind,
+            CompressionKind::None,
+            Entry.Path,
+            static_cast<std::uint64_t>(Entry.Data.size()),
+            {},
+            &Entry.Data,
+        };
+
+        if (CompressionLevel > 0 && Entry.Data.size() >= 64) {
+            std::size_t Bound = ZSTD_compressBound(Entry.Data.size());
+            std::vector<std::uint8_t> Buf(Bound);
+            std::size_t Written = ZSTD_compress(
+                Buf.data(), Bound, Entry.Data.data(), Entry.Data.size(), CompressionLevel);
+            if (!ZSTD_isError(Written) && Written < Entry.Data.size()) {
+                Buf.resize(Written);
+                P.Compression = CompressionKind::Zstd;
+                P.Compressed = std::move(Buf);
+                P.StoredPtr = nullptr; // Points to P.Compressed after vector growth
+            }
+        }
+
+        // FPK2 entry: kind(1) + compression(1) + pathLen(4) + path + offset(8) + storedSize(8) + rawSize(8)
+        HeaderAndTableSize += 1 + 1 + 4 + Entry.Path.size() + 8 + 8 + 8;
+        TotalPayloadSize += (P.Compression == CompressionKind::Zstd) ? P.Compressed.size() : Entry.Data.size();
+        Prepared.push_back(std::move(P));
     }
 
     std::vector<std::uint8_t> Out;
     Out.reserve(HeaderAndTableSize + TotalPayloadSize);
 
-    Out.insert(Out.end(), std::begin(kMagic), std::end(kMagic));
-    AppendLe<std::uint32_t>(Out, kFormatVersion);
+    Out.insert(Out.end(), std::begin(kMagicV2), std::end(kMagicV2));
+    AppendLe<std::uint32_t>(Out, kFormatVersionV2);
     AppendLe<std::uint64_t>(Out, ComputeBundleHash(Entries));
-    AppendLe<std::uint32_t>(Out, static_cast<std::uint32_t>(Entries.size()));
+    AppendLe<std::uint32_t>(Out, static_cast<std::uint32_t>(Prepared.size()));
 
     std::uint64_t CurrentOffset = static_cast<std::uint64_t>(HeaderAndTableSize);
-    for (const auto& Entry : Entries) {
-        Out.push_back(static_cast<std::uint8_t>(Entry.Kind));
-        AppendLe<std::uint32_t>(Out, static_cast<std::uint32_t>(Entry.Path.size()));
-        Out.insert(Out.end(), Entry.Path.begin(), Entry.Path.end());
+    for (const auto& P : Prepared) {
+        const auto& Stored = (P.Compression == CompressionKind::Zstd) ? P.Compressed : *P.StoredPtr;
+        Out.push_back(static_cast<std::uint8_t>(P.Kind));
+        Out.push_back(static_cast<std::uint8_t>(P.Compression));
+        AppendLe<std::uint32_t>(Out, static_cast<std::uint32_t>(P.Path.size()));
+        Out.insert(Out.end(), P.Path.begin(), P.Path.end());
         AppendLe<std::uint64_t>(Out, CurrentOffset);
-        AppendLe<std::uint64_t>(Out, static_cast<std::uint64_t>(Entry.Data.size()));
-        CurrentOffset += Entry.Data.size();
+        AppendLe<std::uint64_t>(Out, static_cast<std::uint64_t>(Stored.size()));
+        AppendLe<std::uint64_t>(Out, P.RawSize);
+        CurrentOffset += Stored.size();
     }
 
-    for (const auto& Entry : Entries) {
-        Out.insert(Out.end(), Entry.Data.begin(), Entry.Data.end());
+    for (const auto& P : Prepared) {
+        const auto& Stored = (P.Compression == CompressionKind::Zstd) ? P.Compressed : *P.StoredPtr;
+        Out.insert(Out.end(), Stored.begin(), Stored.end());
     }
     return Out;
 }
 
 BundleView ParseBundle(std::span<const std::uint8_t> Bytes) {
-    if (Bytes.size() < 20 || std::memcmp(Bytes.data(), kMagic, 4) != 0) {
-        throw std::runtime_error("invalid FPK1 bundle header");
+    if (Bytes.size() < 20) {
+        throw std::runtime_error("invalid FPK bundle header");
     }
+    bool IsV1 = std::memcmp(Bytes.data(), kMagicV1, 4) == 0;
+    bool IsV2 = std::memcmp(Bytes.data(), kMagicV2, 4) == 0;
+    if (!IsV1 && !IsV2) {
+        throw std::runtime_error("invalid FPK bundle magic");
+    }
+
     std::size_t Cursor = 4;
     std::uint32_t Version = ReadLe<std::uint32_t>(Bytes, Cursor);
-    if (Version != kFormatVersion) {
-        throw std::runtime_error("unsupported FPK1 bundle version: " + std::to_string(Version));
+    if ((IsV1 && Version != kFormatVersionV1) || (IsV2 && Version != kFormatVersionV2)) {
+        throw std::runtime_error("unsupported FPK bundle version: " + std::to_string(Version));
     }
+
     BundleView View;
     View.ContentHash = ReadLe<std::uint64_t>(Bytes, Cursor);
     std::uint32_t Count = ReadLe<std::uint32_t>(Bytes, Cursor);
@@ -124,31 +175,64 @@ BundleView ParseBundle(std::span<const std::uint8_t> Bytes) {
 
     for (std::uint32_t I = 0; I < Count; ++I) {
         if (Cursor >= Bytes.size()) {
-            throw std::runtime_error("truncated FPK1 entry table");
+            throw std::runtime_error("truncated FPK entry table");
         }
         std::uint8_t RawKind = Bytes[Cursor++];
         if (RawKind > static_cast<std::uint8_t>(EntryKind::ScriptAot)) {
-            throw std::runtime_error("unknown FPK1 entry kind");
+            throw std::runtime_error("unknown FPK entry kind");
         }
+
+        CompressionKind Comp = CompressionKind::None;
+        if (IsV2) {
+            if (Cursor >= Bytes.size()) throw std::runtime_error("truncated FPK2 compression flag");
+            std::uint8_t RawComp = Bytes[Cursor++];
+            if (RawComp > static_cast<std::uint8_t>(CompressionKind::Zstd)) {
+                throw std::runtime_error("unknown FPK2 compression kind");
+            }
+            Comp = static_cast<CompressionKind>(RawComp);
+        }
+
         std::uint32_t PathLen = ReadLe<std::uint32_t>(Bytes, Cursor);
         if (Cursor + PathLen > Bytes.size()) {
-            throw std::runtime_error("truncated FPK1 entry path");
+            throw std::runtime_error("truncated FPK entry path");
         }
         std::string Path(reinterpret_cast<const char*>(Bytes.data() + Cursor), PathLen);
         Cursor += PathLen;
 
         std::uint64_t DataOffset = ReadLe<std::uint64_t>(Bytes, Cursor);
-        std::uint64_t DataSize = ReadLe<std::uint64_t>(Bytes, Cursor);
-        if (DataOffset > Bytes.size() || DataSize > Bytes.size() - DataOffset) {
-            throw std::runtime_error("FPK1 entry data out of range: " + Path);
+        std::uint64_t StoredSize = ReadLe<std::uint64_t>(Bytes, Cursor);
+        std::uint64_t RawSize = IsV2 ? ReadLe<std::uint64_t>(Bytes, Cursor) : StoredSize;
+
+        if (DataOffset > Bytes.size() || StoredSize > Bytes.size() - DataOffset) {
+            throw std::runtime_error("FPK entry data out of range: " + Path);
         }
         View.Entries.push_back(BundleViewEntry{
             static_cast<EntryKind>(RawKind),
+            Comp,
             std::move(Path),
-            Bytes.subspan(static_cast<std::size_t>(DataOffset), static_cast<std::size_t>(DataSize)),
+            Bytes.subspan(static_cast<std::size_t>(DataOffset), static_cast<std::size_t>(StoredSize)),
+            RawSize,
         });
     }
     return View;
+}
+
+std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry) {
+    if (Entry.Compression == CompressionKind::None) {
+        return {Entry.Data.begin(), Entry.Data.end()};
+    }
+    if (Entry.Compression == CompressionKind::Zstd) {
+        std::vector<std::uint8_t> Out(static_cast<std::size_t>(Entry.RawSize));
+        std::size_t Result = ZSTD_decompress(Out.data(), Out.size(), Entry.Data.data(), Entry.Data.size());
+        if (ZSTD_isError(Result)) {
+            throw std::runtime_error("zstd decompression failed for " + Entry.Path + ": " + ZSTD_getErrorName(Result));
+        }
+        if (Result != Out.size()) {
+            throw std::runtime_error("zstd decompressed size mismatch for " + Entry.Path);
+        }
+        return Out;
+    }
+    throw std::runtime_error("unsupported compression kind for " + Entry.Path);
 }
 
 void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes) {

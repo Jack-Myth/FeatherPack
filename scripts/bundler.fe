@@ -2,6 +2,7 @@ import stdio;
 import os;
 import process;
 import text;
+import time;
 import packhost;
 import cliArgs from "./args";
 
@@ -142,6 +143,13 @@ def ResolveDefaultStub(gui: bool): string {
     return packhost.DefaultStubPath(gui) as string;
 }
 
+def FormatDuration(seconds: number): string {
+    if (seconds < 1) {
+        return text.Format("{}ms", text.FormatNumber(seconds * 1000, 0));
+    }
+    return text.Format("{}s", text.FormatNumber(seconds, 2));
+}
+
 def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem: string, bytecode): ByteBuffer {
     var inPath = stdio.Paths.Join(tempDir, stem + ".fbc");
     var outPath = stdio.Paths.Join(tempDir, stem + ".fnc");
@@ -198,8 +206,23 @@ export def Pack(opts: cliArgs.PackOptions) {
         outputPath = stem + ".exe";
     }
 
-    stdio.Console.PrintLine(text.Format("[FeatherPack] Analyzing & compiling: {}", opts.Entry));
+    var totalStart = time.Monotonic();
+    var totalSteps = 3;
+    if (opts.Aot) {
+        totalSteps = 4;
+    }
+    var step = 1;
+
+    stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Analyzing & compiling scripts: {}", step, totalSteps, opts.Entry));
+    var analyzeStart = time.Monotonic();
     var analysis = packhost.AnalyzeAndCompile(opts.Entry, modulesSpec);
+    var scripts = analysis.Scripts;
+    var natives = analysis.NativeModules;
+    var bins = analysis.SharedBinaries;
+    var scriptCount = 1 + (scripts.Length as number);
+    stdio.Console.PrintLine(text.Format("  Found {} script(s), {} native module(s), {} shared DLL(s) ({})",
+        scriptCount, natives.Length, bins.Length, FormatDuration(time.Monotonic() - analyzeStart)));
+    step = step + 1;
 
     var feathercPath = opts.FeathercPath;
     var aotTempDir = "";
@@ -213,7 +236,9 @@ export def Pack(opts: cliArgs.PackOptions) {
         aotTempDir = stdio.Paths.Join(stdio.IO.TempDir(), "featherpack-aot-work");
         stdio.IO.RemoveAll(aotTempDir);
         stdio.IO.CreateDirectories(aotTempDir);
-        stdio.Console.PrintLine(text.Format("[FeatherPack] AOT compiling modules (--cpu={})...", opts.Cpu));
+        stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] AOT compiling {} module(s) (--cpu={})...",
+            step, totalSteps, scriptCount, opts.Cpu));
+        step = step + 1;
     }
 
     var entries = array();
@@ -226,11 +251,11 @@ export def Pack(opts: cliArgs.PackOptions) {
         var entryId = analysis.EntryId as string;
         var entryBc = analysis.EntryBytecode;
         if (opts.Aot) {
+            stdio.Console.Print(text.Format("  [1/{}] AOT {} ... ", scriptCount, entryId));
+            var modStart = time.Monotonic();
             var entryFnc = CompileAotBytecode(feathercPath, opts.Cpu, aotTempDir, "entry", entryBc);
+            stdio.Console.PrintLine(text.Format("done ({}, {})", FormatBytes(entryFnc.Length), FormatDuration(time.Monotonic() - modStart)));
             entries.Add(MakeEntry("entry-aot", entryId, entryFnc));
-            if (opts.Verbose) {
-                stdio.Console.PrintLine(text.Format("  [entry-aot]  {} ({})", entryId, FormatBytes(entryFnc.Length)));
-            }
         } else {
             entries.Add(MakeEntry("entry", entryId, entryBc));
             if (opts.Verbose) {
@@ -239,18 +264,17 @@ export def Pack(opts: cliArgs.PackOptions) {
         }
 
         // 2. Dependent script modules
-        var scripts = analysis.Scripts;
         var i = 0;
         while (i < scripts.Length) {
             var s = scripts[i];
             var sid = s.Id as string;
             var sbc = s.Bytecode;
             if (opts.Aot) {
+                stdio.Console.Print(text.Format("  [{}/{}] AOT {} ... ", i + 2, scriptCount, sid));
+                var modStart = time.Monotonic();
                 var sfnc = CompileAotBytecode(feathercPath, opts.Cpu, aotTempDir, text.Format("mod_{}", i), sbc);
+                stdio.Console.PrintLine(text.Format("done ({}, {})", FormatBytes(sfnc.Length), FormatDuration(time.Monotonic() - modStart)));
                 entries.Add(MakeEntry("script-aot", sid, sfnc));
-                if (opts.Verbose) {
-                    stdio.Console.PrintLine(text.Format("  [script-aot] {} ({})", sid, FormatBytes(sfnc.Length)));
-                }
             } else {
                 entries.Add(MakeEntry("script", sid, sbc));
                 if (opts.Verbose) {
@@ -259,16 +283,22 @@ export def Pack(opts: cliArgs.PackOptions) {
             }
             i = i + 1;
         }
+    } catch (err) {
+        if (opts.Aot) {
+            stdio.Console.PrintLine("FAILED");
+        }
+        throw err;
     } finally {
         if (aotTempDir != "") {
             stdio.IO.RemoveAll(aotTempDir);
         }
     }
 
+    stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Collecting native modules, binaries & assets...", step, totalSteps));
+    step = step + 1;
     var i = 0;
 
     // 3. Discovered native modules
-    var natives = analysis.NativeModules;
     i = 0;
     while (i < natives.Length) {
         var m = natives[i];
@@ -286,7 +316,6 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     // 4. Auto-discovered shared DLL dependencies (e.g. SDL3_shared.dll)
-    var bins = analysis.SharedBinaries;
     i = 0;
     while (i < bins.Length) {
         var b = bins[i];
@@ -358,12 +387,40 @@ export def Pack(opts: cliArgs.PackOptions) {
         i = i + 1;
     }
 
-    stdio.Console.PrintLine(text.Format("[FeatherPack] Building FPK1 bundle ({} entries)...", entries.Length));
-    var bundle = packhost.BuildBundle(entries);
+    var rawTotal = 0;
+    i = 0;
+    while (i < entries.Length) {
+        var entryItem = entries[i];
+        var entryData = entryItem.Data;
+        rawTotal = rawTotal + (entryData.Length as number);
+        i = i + 1;
+    }
 
-    stdio.Console.PrintLine(text.Format("[FeatherPack] Embedding into PE resource (RT_RCDATA/FEATHER_BUNDLE): {}", outputPath));
+    var compDesc = "uncompressed";
+    if (opts.CompressionLevel > 0) {
+        compDesc = text.Format("zstd level {}", opts.CompressionLevel);
+    }
+    stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Building FPK2 bundle ({} entries, {}) & embedding PE resource...",
+        step, totalSteps, entries.Length, compDesc));
+    var bundle = packhost.BuildBundle(entries, opts.CompressionLevel);
     packhost.EmbedBundle(stubPath, outputPath, bundle);
 
     var outStat = stdio.IO.Stat(outputPath);
-    stdio.Console.PrintLine(text.Format("[FeatherPack] Done! Bundle: {}, Output EXE: {}", FormatBytes(bundle.Length as number), FormatBytes(outStat.Size)));
+    var bundleSize = bundle.Length as number;
+    if (opts.CompressionLevel > 0 && rawTotal > 0) {
+        var ratio = (bundleSize * 100) / rawTotal;
+        stdio.Console.PrintLine(text.Format("[FeatherPack] Done in {}! Bundle: {} -> {} ({}%), Output EXE: {} ({})",
+            FormatDuration(time.Monotonic() - totalStart),
+            FormatBytes(rawTotal),
+            FormatBytes(bundleSize),
+            text.FormatNumber(ratio, 1),
+            FormatBytes(outStat.Size),
+            outputPath));
+    } else {
+        stdio.Console.PrintLine(text.Format("[FeatherPack] Done in {}! Bundle: {}, Output EXE: {} ({})",
+            FormatDuration(time.Monotonic() - totalStart),
+            FormatBytes(bundleSize),
+            FormatBytes(outStat.Size),
+            outputPath));
+    }
 }

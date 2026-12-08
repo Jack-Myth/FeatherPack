@@ -1,6 +1,6 @@
 project(
   'featherpack',
-  'cpp',
+  'c', 'cpp',
   version : '0.1.0',
   default_options : [
     'cpp_std=c++20',
@@ -38,10 +38,22 @@ if host_machine.system() == 'windows'
   ]
 endif
 
+ZstdDep = dependency(
+  'libzstd',
+  static : true,
+  default_options : [
+    'default_library=static',
+    'bin_programs=false',
+    'bin_tests=false',
+    'bin_contrib=false',
+  ],
+  allow_fallback : true,
+)
+
 FeatherDep = declare_dependency(
   compile_args : FeatherIncArgs,
   link_args : [FeatherLibPath],
-  dependencies : WinLibs,
+  dependencies : WinLibs + [ZstdDep],
 )
 
 CommonSources = files(
