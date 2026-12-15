@@ -317,7 +317,7 @@ void Export(NativeRegistry& Module) {
     });
 
     Module.Function("AnalyzeAndCompile",
-                    {T::Unspecified, {{"entryPath", T::String}, {"modulesDir", T::String}}},
+                    {T::Generic(Module.Declaration().Id, "object"), {{"entryPath", T::String}, {"modulesDir", T::String}}},
                     [](NativeCallFrame& Frame) -> Value {
         try {
             auto EntryPath = FileModulePath::FromUtf8(Frame.Argument(0).AsString());
@@ -380,7 +380,7 @@ void Export(NativeRegistry& Module) {
     });
 
     Module.Function("BuildBundle",
-                    {T::Unspecified, {{"entries", T::Dynamic}, {"compressionLevel", T::Number, Value::Number(0)}}},
+                    {T::Buffer, {{"entries", T::Array}, {"compressionLevel", T::Number, Value::Number(0)}}},
                     [](NativeCallFrame& Frame) -> Value {
         try {
             const auto& Arg = Frame.Argument(0);
@@ -426,7 +426,7 @@ void Export(NativeRegistry& Module) {
     });
 
     Module.Function("EmbedBundle",
-                    {T::Bool, {{"stubPath", T::String}, {"outputPath", T::String}, {"bundle", T::Dynamic}}},
+                    {T::Bool, {{"stubPath", T::String}, {"outputPath", T::String}, {"bundle", T::Buffer}, {"icon", T::String}}},
                     [](NativeCallFrame& Frame) -> Value {
         try {
             auto StubPath = FileModulePath::FromUtf8(Frame.Argument(0).AsString());
@@ -437,13 +437,19 @@ void Export(NativeRegistry& Module) {
             if (!std::filesystem::is_regular_file(StubPath)) {
                 return Value::Error("stub executable not found: " + FileModulePath::ToUtf8(StubPath));
             }
+            auto IconPath = FileModulePath::FromUtf8(Frame.Argument(3).AsString());
+            std::vector<std::uint8_t> Icon;
+            if (!IconPath.empty()) {
+                Icon = ReadBinaryFile(IconPath);
+                ValidateIcon(Icon);
+            }
             if (OutputPath.has_parent_path()) {
                 std::filesystem::create_directories(OutputPath.parent_path());
             }
             std::filesystem::copy_file(StubPath, OutputPath, std::filesystem::copy_options::overwrite_existing);
             WriteBundleResource(
                 OutputPath,
-                {reinterpret_cast<const std::uint8_t*>(BundleStr->data()), BundleStr->size()});
+                {reinterpret_cast<const std::uint8_t*>(BundleStr->data()), BundleStr->size()}, Icon);
             return Value::Bool(true);
         } catch (const std::exception& Err) {
             return Value::Error(Err.what());

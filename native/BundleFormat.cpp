@@ -235,10 +235,48 @@ std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry) {
     throw std::runtime_error("unsupported compression kind for " + Entry.Path);
 }
 
-void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes) {
+// ICO directory entries use file offsets. PE group entries instead refer
+// to individual RT_ICON resources by 16-bit ID.
+void ValidateIcon(std::span<const std::uint8_t> Icon) {
+    std::size_t Pos = 0;
+    if (Icon.size() < 6 || ReadLe<std::uint16_t>(Icon, Pos) != 0 || ReadLe<std::uint16_t>(Icon, Pos) != 1)
+        throw std::runtime_error("invalid --icon: expected Windows ICO file");
+    const auto Count = ReadLe<std::uint16_t>(Icon, Pos);
+    const auto End = 6u + Count * 16u;
+    if (!Count || End > Icon.size()) throw std::runtime_error("invalid ICO directory");
+    for (unsigned I = 0; I < Count; ++I) {
+        Pos += 8;
+        const auto Size = ReadLe<std::uint32_t>(Icon, Pos);
+        const auto Offset = ReadLe<std::uint32_t>(Icon, Pos);
+        if (Offset < End || Offset > Icon.size() || Size > Icon.size() - Offset || Size < 12)
+            throw std::runtime_error("invalid ICO image extent");
+        std::size_t Start = Offset;
+        auto Header = ReadLe<std::uint32_t>(Icon, Start);
+        if (std::memcmp(Icon.data() + Offset, "\x89PNG\r\n\x1a\n", 8) == 0) {
+            if (Size < 33 || std::memcmp(Icon.data() + Offset + 12, "IHDR", 4) != 0)
+                throw std::runtime_error("invalid ICO PNG header");
+        } else if (Header >= Size || (Header != 12 && Header != 40 && Header != 108 && Header != 124)) {
+            throw std::runtime_error("invalid ICO bitmap header");
+        }
+    }
+}
+
+void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes,
+                         std::span<const std::uint8_t> Icon) {
 #ifdef _WIN32
     if (BundleBytes.size() > std::numeric_limits<DWORD>::max()) {
         throw std::runtime_error("bundle exceeds Windows PE resource size limit");
+    }
+    std::vector<std::uint8_t> Group;
+    if (!Icon.empty()) {
+        Group.assign(Icon.begin(), Icon.begin() + 6);
+        std::size_t Pos = 4;
+        auto Count = ReadLe<std::uint16_t>(Icon, Pos);
+        Group.reserve(6 + Count * 14);
+        for (unsigned I = 0; I < Count; ++I, Pos += 16) {
+            Group.insert(Group.end(), Icon.begin() + Pos, Icon.begin() + Pos + 12);
+            AppendLe<std::uint16_t>(Group, static_cast<std::uint16_t>(I + 1));
+        }
     }
     HANDLE Update = BeginUpdateResourceW(ExePath.c_str(), FALSE);
     if (!Update) {
@@ -252,6 +290,19 @@ void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const s
         MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL),
         const_cast<std::uint8_t*>(BundleBytes.data()),
         static_cast<DWORD>(BundleBytes.size()));
+    if (Ok && !Group.empty()) {
+        std::size_t Pos = 4;
+        const auto Count = ReadLe<std::uint16_t>(Icon, Pos);
+        for (unsigned I = 0; Ok && I < Count; ++I) {
+            Pos += 8;
+            auto Size = ReadLe<std::uint32_t>(Icon, Pos);
+            auto Offset = ReadLe<std::uint32_t>(Icon, Pos);
+            Ok = UpdateResourceW(Update, MAKEINTRESOURCEW(3), MAKEINTRESOURCEW(I + 1), 0,
+                                 const_cast<std::uint8_t*>(Icon.data() + Offset), Size);
+        }
+        if (Ok) Ok = UpdateResourceW(Update, MAKEINTRESOURCEW(14), MAKEINTRESOURCEW(1), 0,
+                                     Group.data(), static_cast<DWORD>(Group.size()));
+    }
     if (!Ok) {
         DWORD Err = GetLastError();
         EndUpdateResourceW(Update, TRUE);
@@ -264,6 +315,7 @@ void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const s
 #else
     (void)ExePath;
     (void)BundleBytes;
+    (void)Icon;
     throw std::runtime_error("PE resource embedding is only supported on Windows");
 #endif
 }

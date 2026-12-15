@@ -1,0 +1,120 @@
+import json;
+import stdio;
+import cli from "./args";
+
+// Only paths from the manifest use its directory. The CLI always uses the
+// caller's working directory, even when the project is outside that directory.
+class Manifest {
+    private var data: object;
+    private var base: string;
+
+    def Manifest(file: string) {
+        this.base = stdio.Paths.Parent(stdio.Paths.RealPath(file));
+        var source = stdio.IO.ReadAllText(file);
+        // UTF-8 BOM written by Windows PowerShell.
+        if (source.StartsWith("﻿")) { source = source.Substring(3); }
+        this.data = json.Parse(source) as object;
+    }
+
+    private def String(key: string, fallback = "") {
+        var value: dynamic = json.GetOrDefault(this.data,key,fallback);
+        if (!(value is string)) { throw Error(key+" must be a string"); }
+        return value as string;
+    }
+
+    private def Flag(key: string) {
+        var value: dynamic = json.GetOrDefault(this.data,key,false);
+        if (!(value is bool)) { throw Error(key+" must be a boolean"); }
+        return value as bool;
+    }
+
+    private def Path(key: string) {
+        var path = this.String(key);
+        if (path=="") { return ""; }
+        return stdio.Paths.Normalize(stdio.Paths.Join(this.base,path));
+    }
+
+    private def List(key: string): Array<string> {
+        var value: dynamic = json.GetOrDefault(this.data,key,[]);
+        if (value is string) {
+            if ((value as string)=="") { throw Error("empty item in "+key); }
+            return [value as string];
+        }
+        if (!(value is Array)) { throw Error(key+" must be a string or an array of strings"); }
+        var items = value as Array;
+        var result: Array<string> = [];
+        for (var i=0; i<items.Length; i+=1) {
+            if (!(items[i] is string) || (items[i] as string)=="") { throw Error("invalid item in "+key); }
+            result.Add(items[i] as string);
+        }
+        return result;
+    }
+
+    private def AppendPaths(key: string, dest: Array<string>) {
+        var items = this.List(key);
+        for (var i=0; i<items.Length; i+=1) {
+            dest.Add(stdio.Paths.Normalize(stdio.Paths.Join(this.base,items[i])));
+        }
+    }
+
+    def Apply(opts: cli.PackOptions) {
+        var skip = opts.Overrides;
+        if (opts.Entry=="") { opts.Entry = this.Path("entry"); }
+        if (opts.Entry=="") { throw Error("missing entry"); }
+        if (opts.Name=="") { opts.Name = this.String("name"); }
+        if (opts.Output=="" && opts.OutputDir=="") {
+            opts.Output = this.Path("output");
+            opts.OutputDir = this.Path("outputDir");
+            if (opts.Output!="" && opts.OutputDir!="") { throw Error("choose output or outputDir"); }
+            if (opts.Output=="" && opts.OutputDir=="") { opts.OutputDir = this.base; }
+        }
+        if (!skip.Contains("gui")) { opts.Gui = this.Flag("gui"); }
+        if (!skip.Contains("verbose")) { opts.Verbose = this.Flag("verbose"); }
+        if (!skip.Contains("aot")) { opts.Aot = this.Flag("aot"); }
+        if (!skip.Contains("icon")) { opts.Icon = this.Path("icon"); }
+        if (!skip.Contains("cpu")) { opts.Cpu = this.String("cpu","generic"); }
+        if (!skip.Contains("compress")) { opts.SetCompression(this.String("compress","default")); }
+        if (opts.StubPath=="") { opts.StubPath = this.Path("stub"); }
+        if (opts.FeathercPath=="") { opts.FeathercPath = this.Path("featherc"); }
+        if (opts.ModuleDirs.Length==0) { this.AppendPaths("modules",opts.ModuleDirs); }
+
+        // The bundler takes the first file per destination. CLI additions are
+        // already present, so a single override can shadow a file in a tree.
+        if (!skip.Contains("--clear-assets")) {
+            var assets = this.List("assets");
+            for (var i=0; i<assets.Length; i+=1) { opts.Assets.Add(cli.AssetSpec(assets[i],this.base)); }
+        }
+        if (!skip.Contains("--clear-binaries")) { this.AppendPaths("binaries",opts.ExtraBinaries); }
+        if (!skip.Contains("--clear-extra-modules")) {
+            var names = this.List("extraModules");
+            for (var i=0; i<names.Length; i+=1) { opts.ExtraModules.Add(names[i]); }
+        }
+    }
+}
+
+export def Resolve(opts: cli.PackOptions) {
+    var input = opts.Input;
+    if (input!="") {
+        var dir = stdio.IO.Exists(input) && stdio.IO.Stat(input).IsDirectory;
+        if (dir) { input = stdio.Paths.Join(input,"project.json"); }
+        if (dir || input.ToLower().EndsWith(".json")) {
+            if (!stdio.IO.Exists(input)) { throw Error("project file not found: "+input); }
+            try { Manifest(input).Apply(opts); }
+            catch (err) { throw Error(input+": "+err.message); }
+        } else {
+            if (opts.Entry!="") { throw Error("cannot pass both a script and --entry"); }
+            opts.Entry = input;
+        }
+    }
+    if (opts.Entry=="") { throw Error("specify a script or a project (use --help for usage)"); }
+    if (opts.Cpu!="generic" && opts.Cpu!="v3" && opts.Cpu!="native") {
+        throw Error("cpu must be generic, v3 or native");
+    }
+    if (opts.Name=="") { opts.Name = stdio.Paths.Stem(opts.Entry); }
+    if (opts.Name.Contains("/") || opts.Name.Contains("\\") || opts.Name.Contains(":") ||
+        opts.Name=="." || opts.Name=="..") { throw Error("invalid executable name: "+opts.Name); }
+    if (opts.Output=="") {
+        opts.Output = opts.Name+".exe";
+        if (opts.OutputDir!="") { opts.Output = stdio.Paths.Join(opts.OutputDir,opts.Output); }
+    }
+}

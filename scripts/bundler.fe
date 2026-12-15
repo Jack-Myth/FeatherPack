@@ -6,12 +6,7 @@ import time;
 import packhost;
 import cliArgs from "./args";
 
-class AssetSpec {
-    var Source: string = "";
-    var Dest: string = "";
-}
-
-def MakeEntry(kind: string, path: string, data) {
+def MakeEntry(kind: string, path: string, data: ByteBuffer): object {
     var e = object();
     e.Kind = kind;
     e.Path = path;
@@ -42,7 +37,7 @@ def HasKey(seen: Array<string>, key: string): bool {
     return false;
 }
 
-def AddAssetRecursive(entries, seenAssets: Array<string>, diskPath: string, bundleRel: string, verbose: bool) {
+def AddAssetRecursive(entries: Array<object>, seenAssets: Array<string>, diskPath: string, bundleRel: string, verbose: bool): void {
     var st = stdio.IO.Stat(diskPath);
     if (st.IsDirectory) {
         var children = stdio.IO.ListDir(diskPath);
@@ -58,10 +53,10 @@ def AddAssetRecursive(entries, seenAssets: Array<string>, diskPath: string, bund
             i = i + 1;
         }
     } else if (st.IsFile) {
-        if (HasKey(seenAssets, bundleRel)) {
+        if (HasKey(seenAssets, bundleRel.ToLower())) {
             return;
         }
-        seenAssets.Add(bundleRel);
+        seenAssets.Add(bundleRel.ToLower());
         var bytes = stdio.IO.ReadAllBytes(diskPath);
         entries.Add(MakeEntry("asset", bundleRel, bytes));
         if (verbose) {
@@ -70,28 +65,14 @@ def AddAssetRecursive(entries, seenAssets: Array<string>, diskPath: string, bund
     }
 }
 
-def ParseAssetSpec(spec: string): AssetSpec {
-    var res = AssetSpec();
-    var eqBefore = text.Before(spec, "=");
-    var eqAfter = text.After(spec, "=");
-    if (eqAfter != "") {
-        res.Source = eqBefore;
-        res.Dest = eqAfter;
-    } else {
-        res.Source = spec;
-        res.Dest = stdio.Paths.FileName(spec);
-    }
-    return res;
-}
-
-def CollectBinaryDeps(entries, seenBins: Array<string>, binaryPath: string, searchDir: string, verbose: bool) {
+def CollectBinaryDeps(entries: Array<object>, seenBins: Array<string>, binaryPath: string, searchDir: string, verbose: bool): void {
     var imports = packhost.ListPeImports(binaryPath);
     var i = 0;
     while (i < imports.Length) {
-        var dllName = imports[i] as string;
+        var dllName = imports[i];
         var candidate = stdio.Paths.Join(searchDir, dllName);
-        if (stdio.IO.Exists(candidate) && !HasKey(seenBins, dllName)) {
-            seenBins.Add(dllName);
+        if (stdio.IO.Exists(candidate) && !HasKey(seenBins, dllName.ToLower())) {
+            seenBins.Add(dllName.ToLower());
             var bytes = stdio.IO.ReadAllBytes(candidate);
             entries.Add(MakeEntry("binary", dllName, bytes));
             if (verbose) {
@@ -140,7 +121,7 @@ def ResolveDefaultStub(gui: bool): string {
             return bundledStub;
         }
     }
-    return packhost.DefaultStubPath(gui) as string;
+    return packhost.DefaultStubPath(gui);
 }
 
 def FormatDuration(seconds: number): string {
@@ -150,10 +131,10 @@ def FormatDuration(seconds: number): string {
     return text.Format("{}s", text.FormatNumber(seconds, 2));
 }
 
-def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem: string, bytecode): ByteBuffer {
+def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem: string, bytecode: ByteBuffer): ByteBuffer {
     var inPath = stdio.Paths.Join(tempDir, stem + ".fbc");
     var outPath = stdio.Paths.Join(tempDir, stem + ".fnc");
-    stdio.IO.WriteAllBytes(inPath, bytecode as ByteBuffer);
+    stdio.IO.WriteAllBytes(inPath, bytecode);
     var cmdArgs: Array<string> = array();
     cmdArgs.Add("--aot");
     cmdArgs.Add(inPath);
@@ -172,21 +153,18 @@ def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem:
 }
 
 export def Pack(opts: cliArgs.PackOptions) {
-    if (opts.Entry == "") {
-        throw Error("no entry script specified (use --help for usage)");
-    }
     if (!stdio.IO.Exists(opts.Entry)) {
         throw Error("entry script not found: " + opts.Entry);
     }
 
     var moduleDirs: Array<string> = array();
-    var userDirs = opts.ModuleDirs as Array;
+    var userDirs = opts.ModuleDirs;
     var d = 0;
     while (d < userDirs.Length) {
-        moduleDirs.Add(userDirs[d] as string);
+        moduleDirs.Add(userDirs[d]);
         d = d + 1;
     }
-    var defaultModDir = packhost.DefaultModulesDir() as string;
+    var defaultModDir = packhost.DefaultModulesDir();
     if (!HasKey(moduleDirs, defaultModDir)) {
         moduleDirs.Add(defaultModDir);
     }
@@ -201,11 +179,6 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     var outputPath = opts.Output;
-    if (outputPath == "") {
-        var stem = stdio.Paths.Stem(opts.Entry);
-        outputPath = stem + ".exe";
-    }
-
     var totalStart = time.Monotonic();
     var totalSteps = 3;
     if (opts.Aot) {
@@ -216,10 +189,10 @@ export def Pack(opts: cliArgs.PackOptions) {
     stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Analyzing & compiling scripts: {}", step, totalSteps, opts.Entry));
     var analyzeStart = time.Monotonic();
     var analysis = packhost.AnalyzeAndCompile(opts.Entry, modulesSpec);
-    var scripts = analysis.Scripts;
-    var natives = analysis.NativeModules;
-    var bins = analysis.SharedBinaries;
-    var scriptCount = 1 + (scripts.Length as number);
+    var scripts = analysis.Scripts as Array;
+    var natives = analysis.NativeModules as Array;
+    var bins = analysis.SharedBinaries as Array;
+    var scriptCount = 1 + scripts.Length;
     stdio.Console.PrintLine(text.Format("  Found {} script(s), {} native module(s), {} shared DLL(s) ({})",
         scriptCount, natives.Length, bins.Length, FormatDuration(time.Monotonic() - analyzeStart)));
     step = step + 1;
@@ -228,7 +201,7 @@ export def Pack(opts: cliArgs.PackOptions) {
     var aotTempDir = "";
     if (opts.Aot) {
         if (feathercPath == "") {
-            feathercPath = packhost.DefaultFeathercPath() as string;
+            feathercPath = packhost.DefaultFeathercPath();
         }
         if (!stdio.IO.Exists(feathercPath)) {
             throw Error("featherc executable not found for --aot: " + feathercPath);
@@ -241,7 +214,7 @@ export def Pack(opts: cliArgs.PackOptions) {
         step = step + 1;
     }
 
-    var entries = array();
+    var entries: Array<object> = array();
     var seenNatives: Array<string> = array();
     var seenBins: Array<string> = array();
     var seenAssets: Array<string> = array();
@@ -249,7 +222,7 @@ export def Pack(opts: cliArgs.PackOptions) {
     try {
         // 1. Entry script (bytecode or AOT .fnc)
         var entryId = analysis.EntryId as string;
-        var entryBc = analysis.EntryBytecode;
+        var entryBc = analysis.EntryBytecode as ByteBuffer;
         if (opts.Aot) {
             stdio.Console.Print(text.Format("  [1/{}] AOT {} ... ", scriptCount, entryId));
             var modStart = time.Monotonic();
@@ -259,16 +232,16 @@ export def Pack(opts: cliArgs.PackOptions) {
         } else {
             entries.Add(MakeEntry("entry", entryId, entryBc));
             if (opts.Verbose) {
-                stdio.Console.PrintLine(text.Format("  [entry]  {} ({})", entryId, FormatBytes(entryBc.Length as number)));
+                stdio.Console.PrintLine(text.Format("  [entry]  {} ({})", entryId, FormatBytes(entryBc.Length)));
             }
         }
 
         // 2. Dependent script modules
         var i = 0;
         while (i < scripts.Length) {
-            var s = scripts[i];
+            var s = scripts[i] as object;
             var sid = s.Id as string;
-            var sbc = s.Bytecode;
+            var sbc = s.Bytecode as ByteBuffer;
             if (opts.Aot) {
                 stdio.Console.Print(text.Format("  [{}/{}] AOT {} ... ", i + 2, scriptCount, sid));
                 var modStart = time.Monotonic();
@@ -278,7 +251,7 @@ export def Pack(opts: cliArgs.PackOptions) {
             } else {
                 entries.Add(MakeEntry("script", sid, sbc));
                 if (opts.Verbose) {
-                    stdio.Console.PrintLine(text.Format("  [script] {} ({})", sid, FormatBytes(sbc.Length as number)));
+                    stdio.Console.PrintLine(text.Format("  [script] {} ({})", sid, FormatBytes(sbc.Length)));
                 }
             }
             i = i + 1;
@@ -301,7 +274,7 @@ export def Pack(opts: cliArgs.PackOptions) {
     // 3. Discovered native modules
     i = 0;
     while (i < natives.Length) {
-        var m = natives[i];
+        var m = natives[i] as object;
         var mPath = m.Path as string;
         var fileName = stdio.Paths.FileName(mPath);
         if (!HasKey(seenNatives, fileName)) {
@@ -318,11 +291,11 @@ export def Pack(opts: cliArgs.PackOptions) {
     // 4. Auto-discovered shared DLL dependencies (e.g. SDL3_shared.dll)
     i = 0;
     while (i < bins.Length) {
-        var b = bins[i];
+        var b = bins[i] as object;
         var bName = b.Name as string;
         var bPath = b.Path as string;
-        if (!HasKey(seenBins, bName)) {
-            seenBins.Add(bName);
+        if (!HasKey(seenBins, bName.ToLower())) {
+            seenBins.Add(bName.ToLower());
             var bytes = stdio.IO.ReadAllBytes(bPath);
             entries.Add(MakeEntry("binary", bName, bytes));
             if (opts.Verbose) {
@@ -333,10 +306,10 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     // 5. Extra manually requested native modules (--add-module)
-    var extraModules = opts.ExtraModules as Array;
+    var extraModules = opts.ExtraModules;
     i = 0;
     while (i < extraModules.Length) {
-        var modName = extraModules[i] as string;
+        var modName = extraModules[i];
         var dllName = modName + ".felib.dll";
         var dllPath = FindInDirs(moduleDirs, dllName);
         if (dllPath == "") {
@@ -355,16 +328,16 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     // 6. Extra manually requested binaries (--add-binary)
-    var extraBinaries = opts.ExtraBinaries as Array;
+    var extraBinaries = opts.ExtraBinaries;
     i = 0;
     while (i < extraBinaries.Length) {
-        var binPath = extraBinaries[i] as string;
-        if (!stdio.IO.Exists(binPath)) {
-            throw Error("extra binary not found: " + binPath);
-        }
+        var binPath = extraBinaries[i];
         var binName = stdio.Paths.FileName(binPath);
-        if (!HasKey(seenBins, binName)) {
-            seenBins.Add(binName);
+        if (!HasKey(seenBins, binName.ToLower())) {
+            if (!stdio.IO.Exists(binPath)) {
+                throw Error("extra binary not found: " + binPath);
+            }
+            seenBins.Add(binName.ToLower());
             var bytes = stdio.IO.ReadAllBytes(binPath);
             entries.Add(MakeEntry("binary", binName, bytes));
             if (opts.Verbose) {
@@ -376,14 +349,16 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     // 7. Bundled assets (--add-asset)
-    var assets = opts.Assets as Array;
+    var assets = opts.Assets;
     i = 0;
     while (i < assets.Length) {
-        var parsed = ParseAssetSpec(assets[i] as string);
-        if (!stdio.IO.Exists(parsed.Source)) {
-            throw Error("asset not found: " + parsed.Source);
+        var parsed = assets[i];
+        if (!HasKey(seenAssets, parsed.Dest.ToLower())) {
+            if (!stdio.IO.Exists(parsed.Source)) {
+                throw Error("asset not found: " + parsed.Source);
+            }
+            AddAssetRecursive(entries, seenAssets, parsed.Source, parsed.Dest, opts.Verbose);
         }
-        AddAssetRecursive(entries, seenAssets, parsed.Source, parsed.Dest, opts.Verbose);
         i = i + 1;
     }
 
@@ -391,8 +366,8 @@ export def Pack(opts: cliArgs.PackOptions) {
     i = 0;
     while (i < entries.Length) {
         var entryItem = entries[i];
-        var entryData = entryItem.Data;
-        rawTotal = rawTotal + (entryData.Length as number);
+        var entryData = entryItem.Data as ByteBuffer;
+        rawTotal = rawTotal + entryData.Length;
         i = i + 1;
     }
 
@@ -403,10 +378,10 @@ export def Pack(opts: cliArgs.PackOptions) {
     stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Building FPK2 bundle ({} entries, {}) & embedding PE resource...",
         step, totalSteps, entries.Length, compDesc));
     var bundle = packhost.BuildBundle(entries, opts.CompressionLevel);
-    packhost.EmbedBundle(stubPath, outputPath, bundle);
+    packhost.EmbedBundle(stubPath, outputPath, bundle, opts.Icon);
 
     var outStat = stdio.IO.Stat(outputPath);
-    var bundleSize = bundle.Length as number;
+    var bundleSize = bundle.Length;
     if (opts.CompressionLevel > 0 && rawTotal > 0) {
         var ratio = (bundleSize * 100) / rawTotal;
         stdio.Console.PrintLine(text.Format("[FeatherPack] Done in {}! Bundle: {} -> {} ({}%), Output EXE: {} ({})",

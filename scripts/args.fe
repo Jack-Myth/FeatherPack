@@ -1,26 +1,61 @@
 import stdio;
 
-export class PackOptions {
-    var Entry: string = "";
-    var Output: string = "";
-    var ModuleDirs: dynamic;
-    var StubPath: string = "";
-    var FeathercPath: string = "";
-    var Aot: bool = false;
-    var Cpu: string = "generic";
-    var CompressionLevel: number = 9;
-    var Gui: bool = false;
-    var Verbose: bool = false;
-    var Help: bool = false;
-    var ExtraModules: dynamic;
-    var ExtraBinaries: dynamic;
-    var Assets: dynamic;
+export class AssetSpec {
+    var Source: string;
+    var Dest: string;
 
-    def PackOptions() {
-        this.ModuleDirs = array();
-        this.ExtraModules = array();
-        this.ExtraBinaries = array();
-        this.Assets = array();
+    def AssetSpec(spec: string, base = ".") {
+        var split = spec.IndexOf(">");
+        var source = spec;
+        if (split >= 0) { source = spec.Substring(0,split); }
+        if (source=="") { throw Error("empty asset source: "+spec); }
+        this.Source = stdio.Paths.Normalize(stdio.Paths.Join(base,source));
+        var dest = stdio.Paths.FileName(this.Source);
+        if (split >= 0) { dest = spec.Substring(split+1); }
+        if (dest=="" || dest.Contains(">")) {
+            throw Error("expected one asset destination (source>destination): "+spec);
+        }
+        dest = dest.Replace("\\","/");
+        var parts = dest.Split("/");
+        for (var i=0; i<parts.Length; i+=1) {
+            var part = parts[i] as string;
+            if (part=="" || part.Contains(":") || part.EndsWith(".") || part.EndsWith(" ")) {
+                throw Error("invalid bundled asset path: "+dest);
+            }
+        }
+        this.Dest = dest;
+    }
+}
+
+export class PackOptions {
+    var Input = "";
+    var Entry = "";
+    var Name = "";
+    var Output = "";
+    var OutputDir = "";
+    var ModuleDirs: Array<string> = [];
+    var Icon = "";
+    var StubPath = "";
+    var FeathercPath = "";
+    var Aot = false;
+    var Cpu = "generic";
+    var CompressionLevel = 9;
+    var Gui = false;
+    var Verbose = false;
+    var Help = false;
+    var ExtraModules: Array<string> = [];
+    var ExtraBinaries: Array<string> = [];
+    var Assets: Array<AssetSpec> = [];
+
+    // Explicit false, empty icon, and default compression are real overrides.
+    var Overrides: Array<string> = [];
+
+    def SetCompression(mode: string) {
+        if (mode == "none" || mode == "off" || mode == "0") { this.CompressionLevel = 0; }
+        else if (mode == "fast") { this.CompressionLevel = 3; }
+        else if (mode == "default" || mode == "normal") { this.CompressionLevel = 9; }
+        else if (mode == "best" || mode == "max") { this.CompressionLevel = 19; }
+        else { throw Error("unknown compression mode: " + mode + " (expected none, fast, default, best)"); }
     }
 }
 
@@ -28,11 +63,17 @@ export def PrintUsage() {
     stdio.Console.PrintLine("FeatherPack - Single-file executable bundler for Feather");
     stdio.Console.PrintLine("");
     stdio.Console.PrintLine("Usage:");
-    stdio.Console.PrintLine("  featherpack <entry.fe> -o <output.exe> [options]");
+    stdio.Console.PrintLine("  featherpack <entry.fe|project.json|directory> [options]");
+    stdio.Console.PrintLine("  featherpack build [project.json|directory] [options] (default: .)");
+    stdio.Console.PrintLine("  Command-line options take precedence over project settings.");
     stdio.Console.PrintLine("");
     stdio.Console.PrintLine("Options:");
+    stdio.Console.PrintLine("  --entry <path>            Override project entry script");
+    stdio.Console.PrintLine("  --name <name>             Base name for generated output filenames");
+    stdio.Console.PrintLine("  --output-dir <dir>        Write <name>.exe in this directory");
     stdio.Console.PrintLine("  -o, --output <path>       Output executable path (default: <entry-stem>.exe)");
     stdio.Console.PrintLine("  --modules <dir>           Feather modules directory containing *.felib.dll (repeatable)");
+    stdio.Console.PrintLine("  --icon <file.ico>         Set Windows executable icon (all sizes)");
     stdio.Console.PrintLine("  --stub <path>             Custom stub executable path");
     stdio.Console.PrintLine("  --aot                     Compile scripts to native AOT (.fnc) via featherc");
     stdio.Console.PrintLine("  --cpu <generic|v3|native> Target x86-64 ISA level for --aot (default: generic)");
@@ -42,112 +83,74 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --gui                     Use Windows GUI subsystem stub (no console window)");
     stdio.Console.PrintLine("  --add-module <name>       Include an extra native module by bare name (repeatable)");
     stdio.Console.PrintLine("  --add-binary <file>       Include an extra DLL/shared binary (repeatable)");
-    stdio.Console.PrintLine("  --add-asset <src[=dest]>  Include a file or directory as bundled asset (repeatable)");
+    stdio.Console.PrintLine("  --add-asset <source>      Bundle a file or directory under its own name (repeatable)");
+    stdio.Console.PrintLine("  --add-asset \"src>dest\"    Redirect src to dest inside the bundle, e.g. \"images>assets/ui\"");
+    stdio.Console.PrintLine("                            Quote the whole mapping to prevent shell redirection.");
     stdio.Console.PrintLine("  -v, --verbose             Print detailed bundle manifest");
+    stdio.Console.PrintLine("  --console --no-icon --no-aot --no-verbose   Disable project settings");
+    stdio.Console.PrintLine("  --clear-assets --clear-binaries --clear-extra-modules   Omit corresponding project lists");
     stdio.Console.PrintLine("  -h, --help                Show this help message");
 }
 
 export def ParseArgs(args: Array<string>): PackOptions {
     var opts = PackOptions();
-    var moduleDirs = array();
-    var extraModules = array();
-    var extraBinaries = array();
-    var assets = array();
-
     var i = 0;
-    var count = args.Length;
-    while (i < count) {
+    var build = args.Length>0 && args[0]=="build";
+    if (build) { i = 1; }
+    var takesValue = ["-o","--output","--output-dir","--entry","--name","--modules","--icon",
+                      "--stub","--featherc","--cpu","--compress","--add-module","--add-binary","--add-asset"];
+    while (i < args.Length) {
         var arg = args[i];
+        i += 1;
         if (arg == "-h" || arg == "--help") {
             opts.Help = true;
             return opts;
-        } else if (arg == "--gui") {
-            opts.Gui = true;
-        } else if (arg == "--aot") {
-            opts.Aot = true;
-        } else if (arg == "--cpu") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --cpu");
-            }
-            opts.Cpu = args[i];
-        } else if (arg == "--featherc") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --featherc");
-            }
-            opts.FeathercPath = args[i];
-        } else if (arg == "--no-compress") {
-            opts.CompressionLevel = 0;
-        } else if (arg == "--compress") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --compress");
-            }
-            var mode = args[i];
-            if (mode == "none" || mode == "off" || mode == "0") {
-                opts.CompressionLevel = 0;
-            } else if (mode == "fast") {
-                opts.CompressionLevel = 3;
-            } else if (mode == "default" || mode == "normal") {
-                opts.CompressionLevel = 9;
-            } else if (mode == "best" || mode == "max") {
-                opts.CompressionLevel = 19;
-            } else {
-                throw Error("unknown --compress mode: " + mode + " (expected none, fast, default, best)");
-            }
-        } else if (arg == "-v" || arg == "--verbose") {
-            opts.Verbose = true;
-        } else if (arg == "-o" || arg == "--output") {
-            i = i + 1;
-            if (i >= count) {
+        }
+        var value = "";
+        if (takesValue.Contains(arg)) {
+            if (i>=args.Length || args[i]=="" || args[i].StartsWith("-")) {
                 throw Error("missing value for " + arg);
             }
-            opts.Output = args[i];
-        } else if (arg == "--modules") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --modules");
-            }
-            moduleDirs.Add(args[i]);
-        } else if (arg == "--stub") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --stub");
-            }
-            opts.StubPath = args[i];
-        } else if (arg == "--add-module") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --add-module");
-            }
-            extraModules.Add(args[i]);
-        } else if (arg == "--add-binary") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --add-binary");
-            }
-            extraBinaries.Add(args[i]);
-        } else if (arg == "--add-asset") {
-            i = i + 1;
-            if (i >= count) {
-                throw Error("missing value for --add-asset");
-            }
-            assets.Add(args[i]);
-        } else if (arg.StartsWith("-")) {
-            throw Error("unknown option: " + arg);
-        } else {
-            if (opts.Entry != "") {
-                throw Error("multiple entry scripts specified: " + arg);
-            }
-            opts.Entry = arg;
+            value = args[i];
+            i += 1;
         }
-        i = i + 1;
+        if (arg=="--gui" || arg=="--console" || arg=="--no-gui") {
+            opts.Gui = arg=="--gui";
+            opts.Overrides.Add("gui");
+        } else if (arg=="--aot" || arg=="--no-aot") {
+            opts.Aot = arg=="--aot";
+            opts.Overrides.Add("aot");
+        } else if (arg=="-v" || arg=="--verbose" || arg=="--no-verbose") {
+            opts.Verbose = arg!="--no-verbose";
+            opts.Overrides.Add("verbose");
+        } else if (arg=="--icon" || arg=="--no-icon") {
+            opts.Icon = value;
+            opts.Overrides.Add("icon");
+        } else if (arg=="--compress" || arg=="--no-compress") {
+            if (arg=="--no-compress") { value = "none"; }
+            opts.SetCompression(value);
+            opts.Overrides.Add("compress");
+        } else if (arg=="--cpu") {
+            opts.Cpu = value;
+            opts.Overrides.Add("cpu");
+        } else if (arg=="--entry") { opts.Entry = value; }
+        else if (arg=="--name") { opts.Name = value; }
+        else if (arg=="--stub") { opts.StubPath = value; }
+        else if (arg=="--featherc") { opts.FeathercPath = value; }
+        else if (arg=="-o" || arg=="--output") { opts.Output = value; opts.OutputDir = ""; }
+        else if (arg=="--output-dir") { opts.OutputDir = value; opts.Output = ""; }
+        else if (arg=="--modules") { opts.ModuleDirs.Add(value); }
+        else if (arg=="--add-module") { opts.ExtraModules.Add(value); }
+        else if (arg=="--add-binary") { opts.ExtraBinaries.Add(value); }
+        else if (arg=="--add-asset") { opts.Assets.Add(AssetSpec(value)); }
+        else if (arg=="--clear-assets" || arg=="--clear-binaries" || arg=="--clear-extra-modules") {
+            opts.Overrides.Add(arg);
+        } else if (arg.StartsWith("-")) { throw Error("unknown option: " + arg); }
+        else {
+            if (opts.Input!="") { throw Error("multiple inputs specified: "+arg); }
+            opts.Input = arg;
+        }
     }
-
-    opts.ModuleDirs = moduleDirs;
-    opts.ExtraModules = extraModules;
-    opts.ExtraBinaries = extraBinaries;
-    opts.Assets = assets;
+    if (opts.Input=="" && build) { opts.Input = "."; }
     return opts;
 }

@@ -13,6 +13,7 @@ vm.SetModulePaths(modulePaths);
 
 import cliArgs from "./args";
 import bundler from "./bundler";
+import project from "./project";
 
 def main() {
     try {
@@ -21,6 +22,7 @@ def main() {
             cliArgs.PrintUsage();
             return;
         }
+        project.Resolve(opts);
         bundler.Pack(opts);
     } catch (err) {
         stdio.Console.PrintErrorLine("featherpack: " + err.message);

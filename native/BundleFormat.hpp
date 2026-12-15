@@ -57,7 +57,9 @@ std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry);
 std::string HexHash64(std::uint64_t Value);
 
 // Windows PE Resource (RT_RCDATA / "FEATHER_BUNDLE") helpers.
-void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes);
+void ValidateIcon(std::span<const std::uint8_t> Icon);
+void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes,
+                         std::span<const std::uint8_t> Icon);
 std::span<const std::uint8_t> ReadSelfBundleResource();
 
 // Parse PE import table (PE32 / PE32+) to list imported DLL names.

@@ -11,12 +11,14 @@
 #include <Feather/Runtime.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,8 +67,38 @@ std::string NormalizeRelativeId(std::string_view CallerId, std::string_view Spec
     return "./" + Text;
 }
 
+class ExtractionDirectory final {
+public:
+    ExtractionDirectory() = default;
+    ExtractionDirectory(const ExtractionDirectory&) = delete;
+    ExtractionDirectory& operator=(const ExtractionDirectory&) = delete;
+
+    ~ExtractionDirectory() {
+        if (Root.empty()) return;
+        std::error_code Error;
+        std::filesystem::remove_all(Root, Error);
+    }
+
+    const std::filesystem::path& Create() {
+        const auto Temp = std::filesystem::temp_directory_path();
+        std::random_device Random;
+        for (int Attempt = 0; Attempt < 64; ++Attempt) {
+            const auto Id = (std::uint64_t{Random()} << 32) | Random();
+            auto Candidate = Temp / ("FeatherPack-" + HexHash64(Id));
+            // Only take ownership if this process created the directory.
+            if (std::filesystem::create_directory(Candidate)) {
+                Root = std::move(Candidate);
+                return Root;
+            }
+        }
+        throw std::runtime_error("cannot allocate a unique FeatherPack extraction directory");
+    }
+
+private:
+    std::filesystem::path Root;
+};
+
 struct BundleData {
-    std::uint64_t ContentHash = 0;
     std::string EntryId;
     bool EntryIsAot = false;
     std::span<const std::uint8_t> EntryBytecode;
@@ -74,9 +106,7 @@ struct BundleData {
     std::map<std::string, std::span<const std::uint8_t>> ScriptModules;
     std::map<std::string, std::filesystem::path> ScriptAotPaths;
     std::vector<std::unique_ptr<std::vector<std::uint8_t>>> OwnedBuffers;
-    std::filesystem::path CacheRoot;
     std::filesystem::path ModulesDir;
-    std::filesystem::path AotDir;
 };
 
 void WriteBytesFile(const std::filesystem::path& Path, std::span<const std::uint8_t> Data) {
@@ -94,20 +124,28 @@ void WriteBytesFile(const std::filesystem::path& Path, std::span<const std::uint
     }
 }
 
-std::filesystem::path ResolveCacheBaseDir() {
-#ifdef _WIN32
-    wchar_t Buffer[32768];
-    DWORD Len = GetEnvironmentVariableW(L"LOCALAPPDATA", Buffer, 32768);
-    if (Len > 0 && Len < 32768) {
-        return std::filesystem::path(Buffer) / "FeatherPack" / "cache";
+std::filesystem::path BundleOutputPath(const std::filesystem::path& Root, std::string_view Name) {
+    const auto Path = FileModulePath::FromUtf8(Name);
+    const auto Invalid = [&] {
+        return std::runtime_error("invalid extracted file path: " + std::string(Name));
+    };
+    if (Path.has_root_path() || !Path.has_filename() || Path.filename() == "." || Name.find('\0') != Name.npos) {
+        throw Invalid();
     }
+    for (const auto& Part : Path) {
+        if (Part == "..") throw Invalid();
+#ifdef _WIN32
+        const auto& Text = Part.native();
+        if (Part != "." && (Text.find(L':') != Text.npos || Text.ends_with(L'.') || Text.ends_with(L' '))) {
+            throw Invalid();
+        }
 #endif
-    return std::filesystem::temp_directory_path() / "FeatherPack" / "cache";
+    }
+    return Root / Path;
 }
 
-BundleData PrepareBundle(const BundleView& View) {
+BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction) {
     BundleData Data;
-    Data.ContentHash = View.ContentHash;
 
     auto MaterializeSpan = [&](const BundleViewEntry& Entry) -> std::span<const std::uint8_t> {
         if (Entry.Compression == CompressionKind::None) {
@@ -161,39 +199,31 @@ BundleData PrepareBundle(const BundleView& View) {
     }
 
     if (NeedsDiskExtract) {
-        Data.CacheRoot = ResolveCacheBaseDir() / HexHash64(View.ContentHash);
-        Data.ModulesDir = Data.CacheRoot / "modules";
-        Data.AotDir = Data.CacheRoot / "aot";
-        auto ReadyMarker = Data.CacheRoot / ".ready";
-        bool NeedExtract = !std::filesystem::is_regular_file(ReadyMarker);
-
-        if (NeedExtract) {
-            std::filesystem::create_directories(Data.ModulesDir);
-        }
+        const auto& Root = Extraction.Create();
+        Data.ModulesDir = Root / "modules";
+        const auto AotDir = Root / "aot";
 
         std::size_t AotModuleIndex = 0;
         for (const auto& Entry : View.Entries) {
             if (Entry.Kind == EntryKind::EntryAot) {
-                auto Target = Data.AotDir / "entry.fnc";
+                auto Target = AotDir / "entry.fnc";
                 Data.EntryAotPath = Target;
-                if (NeedExtract) WriteEntryFile(Target, Entry);
+                WriteEntryFile(Target, Entry);
             } else if (Entry.Kind == EntryKind::ScriptAot) {
-                auto Target = Data.AotDir / ("mod_" + std::to_string(AotModuleIndex++) + ".fnc");
+                auto Target = AotDir / ("mod_" + std::to_string(AotModuleIndex++) + ".fnc");
                 Data.ScriptAotPaths.emplace(Entry.Path, Target);
-                if (NeedExtract) WriteEntryFile(Target, Entry);
-            } else if (NeedExtract && (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary)) {
-                WriteEntryFile(Data.ModulesDir / FileModulePath::FromUtf8(Entry.Path), Entry);
-            } else if (NeedExtract && Entry.Kind == EntryKind::Asset) {
-                WriteEntryFile(Data.CacheRoot / FileModulePath::FromUtf8(Entry.Path), Entry);
+                WriteEntryFile(Target, Entry);
+            } else if (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary) {
+                WriteEntryFile(BundleOutputPath(Data.ModulesDir, Entry.Path), Entry);
+            } else if (Entry.Kind == EntryKind::Asset) {
+                WriteEntryFile(BundleOutputPath(Root, Entry.Path), Entry);
             }
         }
 
-        if (NeedExtract) {
-            WriteBytesFile(ReadyMarker, {});
-        }
-
 #ifdef _WIN32
-        SetEnvironmentVariableW(L"FEATHER_BUNDLE_DIR", Data.CacheRoot.c_str());
+        if (!SetEnvironmentVariableW(L"FEATHER_BUNDLE_DIR", Root.c_str())) {
+            throw std::runtime_error("cannot set FEATHER_BUNDLE_DIR (Windows error " + std::to_string(GetLastError()) + ")");
+        }
 #endif
     }
 
@@ -397,7 +427,9 @@ int RunStub(std::vector<std::string> ScriptArgs) {
     try {
         auto RawBundle = ReadSelfBundleResource();
         auto View = ParseBundle(RawBundle);
-        auto Bundle = PrepareBundle(View);
+        // The VM, native libraries, and AOT images release their handles before extraction is removed.
+        ExtractionDirectory Extraction;
+        auto Bundle = PrepareBundle(View, Extraction);
 
         CompiledProgram EntryProgram;
 #if FEATHER_ENABLE_AOT
@@ -462,6 +494,14 @@ int RunStub(std::vector<std::string> ScriptArgs) {
 
 #if defined(_WIN32) && defined(FEATHERPACK_GUI)
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    // A GUI process launched from Explorer has no console. Keep inherited
+    // pipes/files, but let ordinary script logging succeed without a console.
+    for (auto* Stream : {stdout, stderr}) {
+        if (_fileno(Stream) < 0) {
+            FILE* Sink = nullptr;
+            freopen_s(&Sink, "NUL", "w", Stream);
+        }
+    }
     int ArgCount = 0;
     LPWSTR* Argv = CommandLineToArgvW(GetCommandLineW(), &ArgCount);
     std::vector<std::string> Args;

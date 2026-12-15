@@ -14,6 +14,11 @@ project(
 Cpp = meson.get_compiler('cpp')
 FeatherRoot = get_option('feather_root')
 FeatherBuild = get_option('feather_build')
+configure_file(
+  input : 'feather-build-path.txt.in',
+  output : 'feather-build-path.txt',
+  configuration : {'FEATHER_BUILD': FeatherBuild},
+)
 
 if host_machine.system() == 'windows'
   add_project_arguments('/wd4251', language : 'cpp')
@@ -66,6 +71,7 @@ StubConsole = executable(
   'featherpack-stub',
   files('native/StubMain.cpp') + CommonSources,
   dependencies : [FeatherDep],
+  link_depends : FeatherLibPath,
   win_subsystem : 'console',
 )
 
@@ -75,6 +81,7 @@ StubGui = executable(
   files('native/StubMain.cpp') + CommonSources,
   cpp_args : ['-DFEATHERPACK_GUI=1'],
   dependencies : [FeatherDep] + GuiLibs,
+  link_depends : FeatherLibPath,
   win_subsystem : 'windows',
 )
 
@@ -92,4 +99,5 @@ PackHostModule = shared_module(
   name_prefix : '',
   name_suffix : NativeSuffix,
   dependencies : [FeatherDep],
+  link_depends : FeatherLibPath,
 )
