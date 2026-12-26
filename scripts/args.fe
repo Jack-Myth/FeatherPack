@@ -35,6 +35,7 @@ export class PackOptions {
     var OutputDir = "";
     var ModuleDirs: Array<string> = [];
     var Icon = "";
+    var Uac = "";
     var StubPath = "";
     var FeathercPath = "";
     var Aot = false;
@@ -74,6 +75,8 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  -o, --output <path>       Output executable path (default: <entry-stem>.exe)");
     stdio.Console.PrintLine("  --modules <dir>           Feather modules directory containing *.felib.dll (repeatable)");
     stdio.Console.PrintLine("  --icon <file.ico>         Set Windows executable icon (all sizes)");
+    stdio.Console.PrintLine("  --uac <level>             Windows UAC level: asInvoker, highestAvailable, requireAdministrator");
+    stdio.Console.PrintLine("  --admin                   Shorthand for --uac requireAdministrator");
     stdio.Console.PrintLine("  --stub <path>             Custom stub executable path");
     stdio.Console.PrintLine("  --aot                     Compile scripts to native AOT (.fnc) via featherc");
     stdio.Console.PrintLine("  --cpu <generic|v3|native> Target x86-64 ISA level for --aot (default: generic)");
@@ -87,7 +90,7 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --add-asset \"src>dest\"    Redirect src to dest inside the bundle, e.g. \"images>assets/ui\"");
     stdio.Console.PrintLine("                            Quote the whole mapping to prevent shell redirection.");
     stdio.Console.PrintLine("  -v, --verbose             Print detailed bundle manifest");
-    stdio.Console.PrintLine("  --console --no-icon --no-aot --no-verbose   Disable project settings");
+    stdio.Console.PrintLine("  --console --no-icon --no-uac --no-aot --no-verbose   Disable project settings");
     stdio.Console.PrintLine("  --clear-assets --clear-binaries --clear-extra-modules   Omit corresponding project lists");
     stdio.Console.PrintLine("  -h, --help                Show this help message");
 }
@@ -97,7 +100,7 @@ export def ParseArgs(args: Array<string>): PackOptions {
     var i = 0;
     var build = args.Length>0 && args[0]=="build";
     if (build) { i = 1; }
-    var takesValue = ["-o","--output","--output-dir","--entry","--name","--modules","--icon",
+    var takesValue = ["-o","--output","--output-dir","--entry","--name","--modules","--icon","--uac",
                       "--stub","--featherc","--cpu","--compress","--add-module","--add-binary","--add-asset"];
     while (i < args.Length) {
         var arg = args[i];
@@ -126,6 +129,11 @@ export def ParseArgs(args: Array<string>): PackOptions {
         } else if (arg=="--icon" || arg=="--no-icon") {
             opts.Icon = value;
             opts.Overrides.Add("icon");
+        } else if (arg=="--uac" || arg=="--no-uac" || arg=="--admin") {
+            if (arg=="--admin") { opts.Uac = "requireAdministrator"; }
+            else if (arg=="--no-uac") { opts.Uac = ""; }
+            else { opts.Uac = value; }
+            opts.Overrides.Add("uac");
         } else if (arg=="--compress" || arg=="--no-compress") {
             if (arg=="--no-compress") { value = "none"; }
             opts.SetCompression(value);

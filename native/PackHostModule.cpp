@@ -426,7 +426,13 @@ void Export(NativeRegistry& Module) {
     });
 
     Module.Function("EmbedBundle",
-                    {T::Bool, {{"stubPath", T::String}, {"outputPath", T::String}, {"bundle", T::Buffer}, {"icon", T::String}}},
+                    {T::Bool, {
+                        {"stubPath", T::String},
+                        {"outputPath", T::String},
+                        {"bundle", T::Buffer},
+                        {"icon", T::String},
+                        {"manifestXml", T::String, Value::String("")},
+                    }},
                     [](NativeCallFrame& Frame) -> Value {
         try {
             auto StubPath = FileModulePath::FromUtf8(Frame.Argument(0).AsString());
@@ -438,6 +444,7 @@ void Export(NativeRegistry& Module) {
                 return Value::Error("stub executable not found: " + FileModulePath::ToUtf8(StubPath));
             }
             auto IconPath = FileModulePath::FromUtf8(Frame.Argument(3).AsString());
+            auto ManifestXml = Frame.ArgumentOrDefault(4).AsString();
             std::vector<std::uint8_t> Icon;
             if (!IconPath.empty()) {
                 Icon = ReadBinaryFile(IconPath);
@@ -449,7 +456,9 @@ void Export(NativeRegistry& Module) {
             std::filesystem::copy_file(StubPath, OutputPath, std::filesystem::copy_options::overwrite_existing);
             WriteBundleResource(
                 OutputPath,
-                {reinterpret_cast<const std::uint8_t*>(BundleStr->data()), BundleStr->size()}, Icon);
+                {reinterpret_cast<const std::uint8_t*>(BundleStr->data()), BundleStr->size()},
+                Icon,
+                ManifestXml);
             return Value::Bool(true);
         } catch (const std::exception& Err) {
             return Value::Error(Err.what());

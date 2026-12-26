@@ -59,7 +59,7 @@ std::string HexHash64(std::uint64_t Value);
 // Windows PE Resource (RT_RCDATA / "FEATHER_BUNDLE") helpers.
 void ValidateIcon(std::span<const std::uint8_t> Icon);
 void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes,
-                         std::span<const std::uint8_t> Icon);
+                         std::span<const std::uint8_t> Icon, std::string_view ManifestXml = {});
 std::span<const std::uint8_t> ReadSelfBundleResource();
 
 // Parse PE import table (PE32 / PE32+) to list imported DLL names.

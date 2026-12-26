@@ -261,11 +261,28 @@ void ValidateIcon(std::span<const std::uint8_t> Icon) {
     }
 }
 
+#ifdef _WIN32
+static BOOL CALLBACK CollectManifestLangsProc(HMODULE, LPCWSTR, LPCWSTR, WORD LangId, LONG_PTR Param) {
+    auto* Langs = reinterpret_cast<std::vector<WORD>*>(Param);
+    Langs->push_back(LangId);
+    return TRUE;
+}
+#endif
+
 void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const std::uint8_t> BundleBytes,
-                         std::span<const std::uint8_t> Icon) {
+                         std::span<const std::uint8_t> Icon, std::string_view ManifestXml) {
 #ifdef _WIN32
     if (BundleBytes.size() > std::numeric_limits<DWORD>::max()) {
         throw std::runtime_error("bundle exceeds Windows PE resource size limit");
+    }
+    std::vector<WORD> ExistingManifestLangs;
+    if (!ManifestXml.empty()) {
+        HMODULE Mod = LoadLibraryExW(ExePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (Mod) {
+            EnumResourceLanguagesW(Mod, MAKEINTRESOURCEW(24), MAKEINTRESOURCEW(1),
+                                   CollectManifestLangsProc, reinterpret_cast<LONG_PTR>(&ExistingManifestLangs));
+            FreeLibrary(Mod);
+        }
     }
     std::vector<std::uint8_t> Group;
     if (!Icon.empty()) {
@@ -303,6 +320,21 @@ void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const s
         if (Ok) Ok = UpdateResourceW(Update, MAKEINTRESOURCEW(14), MAKEINTRESOURCEW(1), 0,
                                      Group.data(), static_cast<DWORD>(Group.size()));
     }
+    if (Ok && !ManifestXml.empty()) {
+        for (WORD Lang : ExistingManifestLangs) {
+            if (!Ok) break;
+            Ok = UpdateResourceW(Update, MAKEINTRESOURCEW(24), MAKEINTRESOURCEW(1), Lang, nullptr, 0);
+        }
+        if (Ok) {
+            Ok = UpdateResourceW(
+                Update,
+                MAKEINTRESOURCEW(24), // RT_MANIFEST
+                MAKEINTRESOURCEW(1),
+                MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US),
+                const_cast<char*>(ManifestXml.data()),
+                static_cast<DWORD>(ManifestXml.size()));
+        }
+    }
     if (!Ok) {
         DWORD Err = GetLastError();
         EndUpdateResourceW(Update, TRUE);
@@ -316,6 +348,7 @@ void WriteBundleResource(const std::filesystem::path& ExePath, std::span<const s
     (void)ExePath;
     (void)BundleBytes;
     (void)Icon;
+    (void)ManifestXml;
     throw std::runtime_error("PE resource embedding is only supported on Windows");
 #endif
 }

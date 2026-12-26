@@ -152,6 +152,33 @@ def CompileAotBytecode(feathercPath: string, cpu: string, tempDir: string, stem:
     return stdio.IO.ReadAllBytes(outPath);
 }
 
+def BuildUacManifestXml(level: string): string {
+    if (level == "") {
+        return "";
+    }
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
+        + "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\r\n"
+        + "  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\r\n"
+        + "    <security>\r\n"
+        + "      <requestedPrivileges>\r\n"
+        + "        <requestedExecutionLevel level=\"" + level + "\" uiAccess=\"false\"/>\r\n"
+        + "      </requestedPrivileges>\r\n"
+        + "    </security>\r\n"
+        + "  </trustInfo>\r\n"
+        + "  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">\r\n"
+        + "    <windowsSettings>\r\n"
+        + "      <dpiAware xmlns=\"http://schemas.microsoft.com/SMI/2005/WindowsSettings\">true/pm</dpiAware>\r\n"
+        + "      <dpiAwareness xmlns=\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\">PerMonitorV2</dpiAwareness>\r\n"
+        + "    </windowsSettings>\r\n"
+        + "  </application>\r\n"
+        + "  <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">\r\n"
+        + "    <application>\r\n"
+        + "      <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>\r\n"
+        + "    </application>\r\n"
+        + "  </compatibility>\r\n"
+        + "</assembly>\r\n";
+}
+
 export def Pack(opts: cliArgs.PackOptions) {
     if (!stdio.IO.Exists(opts.Entry)) {
         throw Error("entry script not found: " + opts.Entry);
@@ -378,7 +405,8 @@ export def Pack(opts: cliArgs.PackOptions) {
     stdio.Console.PrintLine(text.Format("[FeatherPack] [{}/{}] Building FPK2 bundle ({} entries, {}) & embedding PE resource...",
         step, totalSteps, entries.Length, compDesc));
     var bundle = packhost.BuildBundle(entries, opts.CompressionLevel);
-    packhost.EmbedBundle(stubPath, outputPath, bundle, opts.Icon);
+    var manifestXml = BuildUacManifestXml(opts.Uac);
+    packhost.EmbedBundle(stubPath, outputPath, bundle, opts.Icon, manifestXml);
 
     var outStat = stdio.IO.Stat(outputPath);
     var bundleSize = bundle.Length;

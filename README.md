@@ -55,7 +55,7 @@ JSON paths resolve from the manifest's parent directory. Command-line paths reso
 | `name` | `--name` | Filename stem, defaults to the entry stem |
 | `output`, `outputDir` | `-o`, `--output`, `--output-dir` | Choose one. Either CLI option overrides both JSON output settings. Projects default to `<name>.exe` beside the manifest |
 | `gui` | `--gui`, `--console`, `--no-gui` | Boolean, default false |
-| `icon`, `stub` | `--icon`, `--no-icon`, `--stub` | Optional ICO and custom executable template |
+| `icon`, `uac`, `stub` | `--icon`, `--no-icon`, `--uac`, `--admin`, `--no-uac`, `--stub` | Optional ICO, Windows UAC manifest level (`asInvoker`, `highestAvailable`, `requireAdministrator`), and custom executable template |
 | `aot`, `cpu`, `featherc` | `--aot`, `--no-aot`, `--cpu`, `--featherc` | AOT defaults to false. CPU is generic, v3 or native |
 | `compress` | `--compress`, `--no-compress` | none, fast, default or best |
 | `verbose` | `-v`, `--verbose`, `--no-verbose` | Boolean, default false |

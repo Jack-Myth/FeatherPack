@@ -11,9 +11,12 @@ project(
   ],
 )
 
+Fs = import('fs')
 Cpp = meson.get_compiler('cpp')
-FeatherRoot = get_option('feather_root')
-FeatherBuild = get_option('feather_build')
+FeatherRootOpt = get_option('feather_root')
+FeatherBuildOpt = get_option('feather_build')
+FeatherRoot = (Fs.is_absolute(FeatherRootOpt) ? FeatherRootOpt : (meson.project_source_root() / FeatherRootOpt)).replace('\\', '/')
+FeatherBuild = (Fs.is_absolute(FeatherBuildOpt) ? FeatherBuildOpt : (meson.project_source_root() / FeatherBuildOpt)).replace('\\', '/')
 configure_file(
   input : 'feather-build-path.txt.in',
   output : 'feather-build-path.txt',

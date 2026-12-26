@@ -72,6 +72,7 @@ class Manifest {
         if (!skip.Contains("verbose")) { opts.Verbose = this.Flag("verbose"); }
         if (!skip.Contains("aot")) { opts.Aot = this.Flag("aot"); }
         if (!skip.Contains("icon")) { opts.Icon = this.Path("icon"); }
+        if (!skip.Contains("uac")) { opts.Uac = this.String("uac"); }
         if (!skip.Contains("cpu")) { opts.Cpu = this.String("cpu","generic"); }
         if (!skip.Contains("compress")) { opts.SetCompression(this.String("compress","default")); }
         if (opts.StubPath=="") { opts.StubPath = this.Path("stub"); }
@@ -109,6 +110,9 @@ export def Resolve(opts: cli.PackOptions) {
     if (opts.Entry=="") { throw Error("specify a script or a project (use --help for usage)"); }
     if (opts.Cpu!="generic" && opts.Cpu!="v3" && opts.Cpu!="native") {
         throw Error("cpu must be generic, v3 or native");
+    }
+    if (opts.Uac!="" && opts.Uac!="asInvoker" && opts.Uac!="highestAvailable" && opts.Uac!="requireAdministrator") {
+        throw Error("uac must be asInvoker, highestAvailable or requireAdministrator");
     }
     if (opts.Name=="") { opts.Name = stdio.Paths.Stem(opts.Entry); }
     if (opts.Name.Contains("/") || opts.Name.Contains("\\") || opts.Name.Contains(":") ||
