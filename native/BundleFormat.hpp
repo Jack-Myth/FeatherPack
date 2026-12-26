@@ -17,6 +17,7 @@ enum class EntryKind : std::uint8_t {
     Asset = 4,
     EntryAot = 5,
     ScriptAot = 6,
+    LazyAsset = 7,
 };
 
 enum class CompressionKind : std::uint8_t {
@@ -52,6 +53,39 @@ BundleView ParseBundle(std::span<const std::uint8_t> Bytes);
 
 // Decompress (or copy) a bundle entry into raw bytes.
 std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry);
+
+// Stream-decompress (or copy) a bundle entry directly to a destination file without full-file buffering.
+std::uint64_t ExtractEntryToFile(const BundleViewEntry& Entry, const std::filesystem::path& DestPath);
+
+// Incremental streaming extractor for chunk-by-chunk extraction (e.g. UI progress bars).
+class StreamEntryExtractor final {
+public:
+    StreamEntryExtractor(const BundleViewEntry& Entry, const std::filesystem::path& DestPath);
+    ~StreamEntryExtractor();
+    StreamEntryExtractor(const StreamEntryExtractor&) = delete;
+    StreamEntryExtractor& operator=(const StreamEntryExtractor&) = delete;
+
+    // Extract up to MaxBytes into the destination file. Returns bytes written in this step (0 when done).
+    std::uint64_t Step(std::uint64_t MaxBytes);
+    std::uint64_t Written() const noexcept { return WrittenBytes; }
+    std::uint64_t TotalSize() const noexcept { return RawSize; }
+    bool IsDone() const noexcept { return Done; }
+    void Close();
+    void Abort();
+
+private:
+    void ReleaseStream() noexcept;
+
+    CompressionKind Compression = CompressionKind::None;
+    std::span<const std::uint8_t> Source;
+    std::size_t SourcePos = 0;
+    std::uint64_t RawSize = 0;
+    std::uint64_t WrittenBytes = 0;
+    std::filesystem::path Dest;
+    void* DStream = nullptr;
+    void* FileHandle = nullptr;
+    bool Done = false;
+};
 
 // Format a 64-bit hash as 16 lowercase hex characters.
 std::string HexHash64(std::uint64_t Value);

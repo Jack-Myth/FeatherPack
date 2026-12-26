@@ -1,4 +1,5 @@
 #include "BundleFormat.hpp"
+#include "FeatherPackRuntimeModule.hpp"
 #include "NativeLoader.hpp"
 
 #include <Feather/ByteBuffer.h>
@@ -185,6 +186,9 @@ AnalysisResult AnalyzeGraph(const std::filesystem::path& EntryPath, const std::v
             auto Source = ReadTextFile(Canonical);
             Program = Compile(Source, [&](std::string_view Spec) -> std::optional<CompiledProgram> {
                 if (Spec == "vm" || Spec == "type") return std::nullopt;
+                if (Spec == "featherpack") {
+                    return CompileNativeDeclarations(RuntimeModuleDeclarationText());
+                }
 
                 if (!Spec.starts_with("./") && !Spec.starts_with("../")) {
                     if (!IsBareName(Spec)) return std::nullopt;
@@ -290,6 +294,7 @@ EntryKind ParseKind(std::string_view Name) {
     if (Name == "native") return EntryKind::NativeModule;
     if (Name == "binary") return EntryKind::SharedBinary;
     if (Name == "asset") return EntryKind::Asset;
+    if (Name == "lazy-asset") return EntryKind::LazyAsset;
     throw std::invalid_argument("unknown bundle entry kind: " + std::string(Name));
 }
 

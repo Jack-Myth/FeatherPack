@@ -37,7 +37,7 @@ def HasKey(seen: Array<string>, key: string): bool {
     return false;
 }
 
-def AddAssetRecursive(entries: Array<object>, seenAssets: Array<string>, diskPath: string, bundleRel: string, verbose: bool): void {
+def AddAssetRecursive(entries: Array<object>, seenAssets: Array<string>, diskPath: string, bundleRel: string, entryKind: string, verbose: bool): void {
     var st = stdio.IO.Stat(diskPath);
     if (st.IsDirectory) {
         var children = stdio.IO.ListDir(diskPath);
@@ -49,7 +49,7 @@ def AddAssetRecursive(entries: Array<object>, seenAssets: Array<string>, diskPat
             if (bundleRel != "") {
                 childRel = bundleRel + "/" + name;
             }
-            AddAssetRecursive(entries, seenAssets, childDisk, childRel, verbose);
+            AddAssetRecursive(entries, seenAssets, childDisk, childRel, entryKind, verbose);
             i = i + 1;
         }
     } else if (st.IsFile) {
@@ -58,9 +58,11 @@ def AddAssetRecursive(entries: Array<object>, seenAssets: Array<string>, diskPat
         }
         seenAssets.Add(bundleRel.ToLower());
         var bytes = stdio.IO.ReadAllBytes(diskPath);
-        entries.Add(MakeEntry("asset", bundleRel, bytes));
+        entries.Add(MakeEntry(entryKind, bundleRel, bytes));
         if (verbose) {
-            stdio.Console.PrintLine(text.Format("  [asset]  {} ({})", bundleRel, FormatBytes(bytes.Length)));
+            var tag = "[asset]  ";
+            if (entryKind == "lazy-asset") { tag = "[lazy]   "; }
+            stdio.Console.PrintLine(text.Format("  {} {} ({})", tag, bundleRel, FormatBytes(bytes.Length)));
         }
     }
 }
@@ -376,6 +378,10 @@ export def Pack(opts: cliArgs.PackOptions) {
     }
 
     // 7. Bundled assets (--add-asset)
+    var assetKind = "asset";
+    if (!opts.ExtractAssets) {
+        assetKind = "lazy-asset";
+    }
     var assets = opts.Assets;
     i = 0;
     while (i < assets.Length) {
@@ -384,7 +390,21 @@ export def Pack(opts: cliArgs.PackOptions) {
             if (!stdio.IO.Exists(parsed.Source)) {
                 throw Error("asset not found: " + parsed.Source);
             }
-            AddAssetRecursive(entries, seenAssets, parsed.Source, parsed.Dest, opts.Verbose);
+            AddAssetRecursive(entries, seenAssets, parsed.Source, parsed.Dest, assetKind, opts.Verbose);
+        }
+        i = i + 1;
+    }
+
+    // 8. Lazy (on-demand) assets (--add-lazy-asset)
+    var lazyAssets = opts.LazyAssets;
+    i = 0;
+    while (i < lazyAssets.Length) {
+        var parsed = lazyAssets[i];
+        if (!HasKey(seenAssets, parsed.Dest.ToLower())) {
+            if (!stdio.IO.Exists(parsed.Source)) {
+                throw Error("lazy asset not found: " + parsed.Source);
+            }
+            AddAssetRecursive(entries, seenAssets, parsed.Source, parsed.Dest, "lazy-asset", opts.Verbose);
         }
         i = i + 1;
     }

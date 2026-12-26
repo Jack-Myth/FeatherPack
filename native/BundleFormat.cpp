@@ -178,7 +178,7 @@ BundleView ParseBundle(std::span<const std::uint8_t> Bytes) {
             throw std::runtime_error("truncated FPK entry table");
         }
         std::uint8_t RawKind = Bytes[Cursor++];
-        if (RawKind > static_cast<std::uint8_t>(EntryKind::ScriptAot)) {
+        if (RawKind > static_cast<std::uint8_t>(EntryKind::LazyAsset)) {
             throw std::runtime_error("unknown FPK entry kind");
         }
 
@@ -233,6 +233,156 @@ std::vector<std::uint8_t> DecompressEntry(const BundleViewEntry& Entry) {
         return Out;
     }
     throw std::runtime_error("unsupported compression kind for " + Entry.Path);
+}
+
+StreamEntryExtractor::StreamEntryExtractor(const BundleViewEntry& Entry, const std::filesystem::path& DestPath)
+    : Compression(Entry.Compression),
+      Source(Entry.Data),
+      RawSize(Entry.RawSize),
+      Dest(DestPath) {
+    if (Dest.has_parent_path()) {
+        std::filesystem::create_directories(Dest.parent_path());
+    }
+    auto* Out = new std::ofstream(Dest, std::ios::binary | std::ios::trunc);
+    if (!(*Out)) {
+        delete Out;
+        throw std::runtime_error("cannot open destination file for extraction: " + Dest.string());
+    }
+    FileHandle = Out;
+
+    if (Compression == CompressionKind::Zstd) {
+        ZSTD_DStream* Ds = ZSTD_createDStream();
+        if (!Ds) {
+            Close();
+            throw std::runtime_error("ZSTD_createDStream failed");
+        }
+        std::size_t InitRes = ZSTD_initDStream(Ds);
+        if (ZSTD_isError(InitRes)) {
+            ZSTD_freeDStream(Ds);
+            Close();
+            throw std::runtime_error(std::string("ZSTD_initDStream failed: ") + ZSTD_getErrorName(InitRes));
+        }
+        DStream = Ds;
+    } else if (Compression != CompressionKind::None) {
+        Close();
+        throw std::runtime_error("unsupported compression kind for " + Entry.Path);
+    }
+
+    if (RawSize == 0) {
+        Close();
+        Done = true;
+    }
+}
+
+StreamEntryExtractor::~StreamEntryExtractor() {
+    ReleaseStream();
+}
+
+void StreamEntryExtractor::ReleaseStream() noexcept {
+    if (DStream) {
+        ZSTD_freeDStream(static_cast<ZSTD_DStream*>(DStream));
+        DStream = nullptr;
+    }
+    if (FileHandle) {
+        auto* Out = static_cast<std::ofstream*>(FileHandle);
+        Out->close();
+        delete Out;
+        FileHandle = nullptr;
+    }
+}
+
+void StreamEntryExtractor::Close() {
+    if (FileHandle) {
+        auto* Out = static_cast<std::ofstream*>(FileHandle);
+        Out->flush();
+        bool Ok = static_cast<bool>(*Out);
+        ReleaseStream();
+        if (!Ok) {
+            throw std::runtime_error("failed flushing extracted file: " + Dest.string());
+        }
+    } else {
+        ReleaseStream();
+    }
+}
+
+void StreamEntryExtractor::Abort() {
+    ReleaseStream();
+    Done = true;
+    std::error_code Ec;
+    std::filesystem::remove(Dest, Ec);
+}
+
+std::uint64_t StreamEntryExtractor::Step(std::uint64_t MaxBytes) {
+    if (Done || !FileHandle) return 0;
+    if (MaxBytes == 0) MaxBytes = 1048576;
+
+    auto* Out = static_cast<std::ofstream*>(FileHandle);
+    std::uint64_t StepWritten = 0;
+
+    if (Compression == CompressionKind::None) {
+        std::size_t Remaining = Source.size() - SourcePos;
+        std::size_t ToWrite = static_cast<std::size_t>(std::min<std::uint64_t>(Remaining, MaxBytes));
+        if (ToWrite > 0) {
+            Out->write(reinterpret_cast<const char*>(Source.data() + SourcePos), static_cast<std::streamsize>(ToWrite));
+            if (!(*Out)) {
+                Abort();
+                throw std::runtime_error("failed writing extracted file: " + Dest.string());
+            }
+            SourcePos += ToWrite;
+            WrittenBytes += ToWrite;
+            StepWritten = ToWrite;
+        }
+        if (SourcePos >= Source.size()) {
+            Close();
+            Done = true;
+        }
+        return StepWritten;
+    }
+
+    // Zstd streaming decompression into 64 KB stack buffer until MaxBytes reached or frame ends.
+    auto* Ds = static_cast<ZSTD_DStream*>(DStream);
+    std::uint8_t OutBuf[65536];
+    ZSTD_inBuffer InBuf{Source.data(), Source.size(), SourcePos};
+
+    while (StepWritten < MaxBytes) {
+        std::size_t OutCap = static_cast<std::size_t>(std::min<std::uint64_t>(sizeof(OutBuf), MaxBytes - StepWritten));
+        ZSTD_outBuffer ZOut{OutBuf, OutCap, 0};
+        std::size_t Ret = ZSTD_decompressStream(Ds, &ZOut, &InBuf);
+        if (ZSTD_isError(Ret)) {
+            Abort();
+            throw std::runtime_error(std::string("zstd stream decompression failed: ") + ZSTD_getErrorName(Ret));
+        }
+        if (ZOut.pos > 0) {
+            Out->write(reinterpret_cast<const char*>(OutBuf), static_cast<std::streamsize>(ZOut.pos));
+            if (!(*Out)) {
+                Abort();
+                throw std::runtime_error("failed writing extracted file: " + Dest.string());
+            }
+            WrittenBytes += ZOut.pos;
+            StepWritten += ZOut.pos;
+        }
+        if (Ret == 0) {
+            SourcePos = InBuf.pos;
+            Close();
+            Done = true;
+            break;
+        }
+        if (ZOut.pos == 0 && InBuf.pos == SourcePos) {
+            Abort();
+            throw std::runtime_error("zstd stream stalled before completion");
+        }
+        SourcePos = InBuf.pos;
+    }
+
+    return StepWritten;
+}
+
+std::uint64_t ExtractEntryToFile(const BundleViewEntry& Entry, const std::filesystem::path& DestPath) {
+    StreamEntryExtractor Extractor(Entry, DestPath);
+    while (!Extractor.IsDone()) {
+        Extractor.Step(1048576);
+    }
+    return Extractor.Written();
 }
 
 // ICO directory entries use file offsets. PE group entries instead refer

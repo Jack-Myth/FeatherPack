@@ -42,11 +42,13 @@ export class PackOptions {
     var Cpu = "generic";
     var CompressionLevel = 9;
     var Gui = false;
+    var ExtractAssets = true;
     var Verbose = false;
     var Help = false;
     var ExtraModules: Array<string> = [];
     var ExtraBinaries: Array<string> = [];
     var Assets: Array<AssetSpec> = [];
+    var LazyAssets: Array<AssetSpec> = [];
 
     // Explicit false, empty icon, and default compression are real overrides.
     var Overrides: Array<string> = [];
@@ -89,9 +91,11 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --add-asset <source>      Bundle a file or directory under its own name (repeatable)");
     stdio.Console.PrintLine("  --add-asset \"src>dest\"    Redirect src to dest inside the bundle, e.g. \"images>assets/ui\"");
     stdio.Console.PrintLine("                            Quote the whole mapping to prevent shell redirection.");
+    stdio.Console.PrintLine("  --add-lazy-asset <spec>   Bundle a file or directory on-demand (not extracted at startup; read via `import featherpack`)");
+    stdio.Console.PrintLine("  --no-extract-assets       Treat all bundled assets as lazy (do not extract assets at startup)");
     stdio.Console.PrintLine("  -v, --verbose             Print detailed bundle manifest");
     stdio.Console.PrintLine("  --console --no-icon --no-uac --no-aot --no-verbose   Disable project settings");
-    stdio.Console.PrintLine("  --clear-assets --clear-binaries --clear-extra-modules   Omit corresponding project lists");
+    stdio.Console.PrintLine("  --clear-assets --clear-lazy-assets --clear-binaries --clear-extra-modules   Omit corresponding project lists");
     stdio.Console.PrintLine("  -h, --help                Show this help message");
 }
 
@@ -101,7 +105,7 @@ export def ParseArgs(args: Array<string>): PackOptions {
     var build = args.Length>0 && args[0]=="build";
     if (build) { i = 1; }
     var takesValue = ["-o","--output","--output-dir","--entry","--name","--modules","--icon","--uac",
-                      "--stub","--featherc","--cpu","--compress","--add-module","--add-binary","--add-asset"];
+                      "--stub","--featherc","--cpu","--compress","--add-module","--add-binary","--add-asset","--add-lazy-asset"];
     while (i < args.Length) {
         var arg = args[i];
         i += 1;
@@ -151,7 +155,12 @@ export def ParseArgs(args: Array<string>): PackOptions {
         else if (arg=="--add-module") { opts.ExtraModules.Add(value); }
         else if (arg=="--add-binary") { opts.ExtraBinaries.Add(value); }
         else if (arg=="--add-asset") { opts.Assets.Add(AssetSpec(value)); }
-        else if (arg=="--clear-assets" || arg=="--clear-binaries" || arg=="--clear-extra-modules") {
+        else if (arg=="--add-lazy-asset") { opts.LazyAssets.Add(AssetSpec(value)); }
+        else if (arg=="--extract-assets" || arg=="--no-extract-assets") {
+            opts.ExtractAssets = arg=="--extract-assets";
+            opts.Overrides.Add("extractAssets");
+        }
+        else if (arg=="--clear-assets" || arg=="--clear-lazy-assets" || arg=="--clear-binaries" || arg=="--clear-extra-modules") {
             opts.Overrides.Add(arg);
         } else if (arg.StartsWith("-")) { throw Error("unknown option: " + arg); }
         else {

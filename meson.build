@@ -66,6 +66,7 @@ FeatherDep = declare_dependency(
 
 CommonSources = files(
   'native/BundleFormat.cpp',
+  'native/FeatherPackRuntimeModule.cpp',
   'native/NativeLoader.cpp',
 )
 

@@ -60,7 +60,9 @@ JSON paths resolve from the manifest's parent directory. Command-line paths reso
 | `compress` | `--compress`, `--no-compress` | none, fast, default or best |
 | `verbose` | `-v`, `--verbose`, `--no-verbose` | Boolean, default false |
 | `modules` | `--modules` | Module search directories. CLI directories replace project directories. The SDK module directory remains the final fallback |
-| `assets` | `--add-asset`, `--clear-assets` | Files or directories, optionally followed by `>bundle/path` |
+| `assets` | `--add-asset`, `--clear-assets` | Files or directories extracted at startup, optionally followed by `>bundle/path` |
+| `lazyAssets` | `--add-lazy-asset`, `--clear-lazy-assets` | Files or directories kept in PE resources and read/extracted on demand via `import featherpack;` |
+| `extractAssets` | `--extract-assets`, `--no-extract-assets` | Boolean, default true. When false, all `assets` are stored as lazy assets |
 | `binaries` | `--add-binary`, `--clear-binaries` | Extra DLLs |
 | `extraModules` | `--add-module`, `--clear-extra-modules` | Extra native module names |
 

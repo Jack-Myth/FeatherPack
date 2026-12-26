@@ -1,4 +1,5 @@
 #include "BundleFormat.hpp"
+#include "FeatherPackRuntimeModule.hpp"
 #include "NativeLoader.hpp"
 
 #include <Feather/Config.h>
@@ -107,6 +108,7 @@ struct BundleData {
     std::map<std::string, std::filesystem::path> ScriptAotPaths;
     std::vector<std::unique_ptr<std::vector<std::uint8_t>>> OwnedBuffers;
     std::filesystem::path ModulesDir;
+    RuntimeAssetIndex AssetIndex;
 };
 
 void WriteBytesFile(const std::filesystem::path& Path, std::span<const std::uint8_t> Data) {
@@ -188,8 +190,14 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
         case EntryKind::ScriptAot:
         case EntryKind::NativeModule:
         case EntryKind::SharedBinary:
+            NeedsDiskExtract = true;
+            break;
         case EntryKind::Asset:
             NeedsDiskExtract = true;
+            Data.AssetIndex.Add(Entry);
+            break;
+        case EntryKind::LazyAsset:
+            Data.AssetIndex.Add(Entry);
             break;
         }
     }
@@ -201,6 +209,7 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
     if (NeedsDiskExtract) {
         const auto& Root = Extraction.Create();
         Data.ModulesDir = Root / "modules";
+        Data.AssetIndex.BundleDir = FileModulePath::ToUtf8(Root);
         const auto AotDir = Root / "aot";
 
         std::size_t AotModuleIndex = 0;
@@ -335,6 +344,14 @@ private:
     Value Resolve(std::string_view Caller, std::string_view Specifier) {
         if (Specifier == "type") return Machine.GetTypeModule();
         if (Specifier == "vm") return Machine.GetVmModule();
+        if (Specifier == "featherpack") {
+            if (!FeatherPackModuleRoot) {
+                auto Mod = BuildRuntimeModule(Machine, Bundle.AssetIndex);
+                FeatherPackModule = Mod;
+                FeatherPackModuleRoot = Machine.AddToRoot(Mod);
+            }
+            return FeatherPackModule;
+        }
 
         if (!Specifier.starts_with("./") && !Specifier.starts_with("../")) {
             if (!IsBareName(Specifier)) {
@@ -412,6 +429,8 @@ private:
     Value EntryError;
     std::exception_ptr EntryFailure;
     std::map<std::string, CompiledProgram> Cache;
+    Value FeatherPackModule;
+    std::optional<RootHandle> FeatherPackModuleRoot;
     std::vector<std::pair<std::function<void()>, std::function<void()>>> Shutdown;
 };
 

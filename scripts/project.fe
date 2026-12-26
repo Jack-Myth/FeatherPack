@@ -22,8 +22,8 @@ class Manifest {
         return value as string;
     }
 
-    private def Flag(key: string) {
-        var value: dynamic = json.GetOrDefault(this.data,key,false);
+    private def Flag(key: string, fallback = false) {
+        var value: dynamic = json.GetOrDefault(this.data,key,fallback);
         if (!(value is bool)) { throw Error(key+" must be a boolean"); }
         return value as bool;
     }
@@ -69,6 +69,7 @@ class Manifest {
             if (opts.Output=="" && opts.OutputDir=="") { opts.OutputDir = this.base; }
         }
         if (!skip.Contains("gui")) { opts.Gui = this.Flag("gui"); }
+        if (!skip.Contains("extractAssets")) { opts.ExtractAssets = this.Flag("extractAssets", true); }
         if (!skip.Contains("verbose")) { opts.Verbose = this.Flag("verbose"); }
         if (!skip.Contains("aot")) { opts.Aot = this.Flag("aot"); }
         if (!skip.Contains("icon")) { opts.Icon = this.Path("icon"); }
@@ -84,6 +85,10 @@ class Manifest {
         if (!skip.Contains("--clear-assets")) {
             var assets = this.List("assets");
             for (var i=0; i<assets.Length; i+=1) { opts.Assets.Add(cli.AssetSpec(assets[i],this.base)); }
+        }
+        if (!skip.Contains("--clear-lazy-assets")) {
+            var lazyAssets = this.List("lazyAssets");
+            for (var i=0; i<lazyAssets.Length; i+=1) { opts.LazyAssets.Add(cli.AssetSpec(lazyAssets[i],this.base)); }
         }
         if (!skip.Contains("--clear-binaries")) { this.AppendPaths("binaries",opts.ExtraBinaries); }
         if (!skip.Contains("--clear-extra-modules")) {
