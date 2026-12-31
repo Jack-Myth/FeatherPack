@@ -53,7 +53,7 @@ try {
         $packArgs += @("--add-asset", "build\libfeatherpack_stub_static_gui.a")
     }
     if (Test-Path "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a") {
-        $packArgs += @("--add-asset", "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a>libzstd.a")
+        $packArgs += @("--add-asset", "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a")
     }
     if ($Aot) {
         $packArgs += "--aot"

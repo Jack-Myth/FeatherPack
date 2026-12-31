@@ -3,6 +3,12 @@
 #include "NativeLoader.hpp"
 
 #include <Feather/Config.h>
+#if FEATHER_ENABLE_INTERPRETER && !defined(FEATHERPACK_AOT_ONLY)
+#include <Feather/Export.h>
+namespace Feather::Codegen {
+FEATHER_CODEGEN_API void EnsureCodegenRegistered() noexcept;
+}
+#endif
 #if FEATHER_ENABLE_AOT
 #include <Feather/Aot.h>
 #endif
@@ -463,6 +469,9 @@ void CheckResult(const Value& Result, const char* Stage, const Vm& Machine) {
 
 int RunStub(std::vector<std::string> ScriptArgs) {
     try {
+#if FEATHER_ENABLE_INTERPRETER && !defined(FEATHERPACK_AOT_ONLY)
+        Feather::Codegen::EnsureCodegenRegistered();
+#endif
         auto RawBundle = ReadSelfBundleResource();
         auto View = ParseBundle(RawBundle);
         // The VM, native libraries, and AOT images release their handles before extraction is removed.

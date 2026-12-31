@@ -4,9 +4,17 @@
 
 #include <Feather/ByteBuffer.h>
 #include <Feather/Compiler.h>
+#include <Feather/Config.h>
+#include <Feather/Export.h>
 #include <Feather/FileModulePath.hpp>
 #include <Feather/NativeModule.h>
 #include <Feather/Program.h>
+
+#if FEATHER_ENABLE_INTERPRETER
+namespace Feather::Codegen {
+FEATHER_CODEGEN_API void EnsureCodegenRegistered() noexcept;
+}
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -509,6 +517,9 @@ void Export(NativeRegistry& Module) {
 } // namespace
 
 extern "C" FEATHER_NATIVE_EXPORT const Feather::NativeModuleDescriptor* FeatherNativeModule() {
+#if FEATHER_ENABLE_INTERPRETER
+    Feather::Codegen::EnsureCodegenRegistered();
+#endif
     static const Feather::NativeModuleDescriptor Descriptor{
         kPackHostGuid,
         "packhost",

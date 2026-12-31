@@ -37,6 +37,8 @@ FeatherIncArgs = [
 ]
 
 FeatherStaticLibPath = FeatherBuild + '/libfeather.a'
+FeatherCodegenStaticLibPath = FeatherBuild + '/feather_codegen.a'
+FeatherCompilerStaticLibPath = FeatherBuild + '/feather_compiler.a'
 FeatherRuntimeLibPath = FeatherBuild + '/libfeather_runtime.a'
 HasStaticFeather = Fs.is_file(FeatherStaticLibPath)
 HasAotRuntime = Fs.is_file(FeatherRuntimeLibPath)
@@ -65,29 +67,47 @@ ZstdDep = dependency(
 )
 
 if HasStaticFeather
+  FeatherStaticLibs = [FeatherStaticLibPath]
+  if Fs.is_file(FeatherCodegenStaticLibPath)
+    FeatherStaticLibs += [FeatherCodegenStaticLibPath]
+  endif
+  PackHostStaticLibs = FeatherStaticLibs
+  if Fs.is_file(FeatherCompilerStaticLibPath)
+    PackHostStaticLibs += [FeatherCompilerStaticLibPath]
+  endif
   FeatherDep = declare_dependency(
     compile_args : FeatherIncArgs + ['-DFEATHER_STATIC'],
-    link_args : [FeatherStaticLibPath],
+    link_args : FeatherStaticLibs,
     dependencies : WinLibs + [ZstdDep],
   )
-  FeatherLinkDepends = [FeatherStaticLibPath]
-  PackHostDep = FeatherDep
-  PackHostLinkDepends = FeatherLinkDepends
+  FeatherLinkDepends = FeatherStaticLibs
+  PackHostDep = declare_dependency(
+    compile_args : FeatherIncArgs + ['-DFEATHER_STATIC'],
+    link_args : PackHostStaticLibs,
+    dependencies : WinLibs + [ZstdDep],
+  )
+  PackHostLinkDepends = PackHostStaticLibs
 else
   FeatherSharedImport = FeatherBuild + '/libfeather.lib'
+  FeatherCodegenImport = FeatherBuild + '/feather_codegen.lib'
   FeatherCompilerImport = FeatherBuild + '/feather_compiler.lib'
+  FeatherSharedLibs = [FeatherSharedImport]
+  if Fs.is_file(FeatherCodegenImport)
+    FeatherSharedLibs += [FeatherCodegenImport]
+  endif
+  PackHostSharedLibs = FeatherSharedLibs + [FeatherCompilerImport]
   FeatherDep = declare_dependency(
     compile_args : FeatherIncArgs,
-    link_args : [FeatherSharedImport],
+    link_args : FeatherSharedLibs,
     dependencies : WinLibs + [ZstdDep],
   )
-  FeatherLinkDepends = [FeatherSharedImport]
+  FeatherLinkDepends = FeatherSharedLibs
   PackHostDep = declare_dependency(
     compile_args : FeatherIncArgs,
-    link_args : [FeatherSharedImport, FeatherCompilerImport],
+    link_args : PackHostSharedLibs,
     dependencies : WinLibs + [ZstdDep],
   )
-  PackHostLinkDepends = [FeatherSharedImport, FeatherCompilerImport]
+  PackHostLinkDepends = PackHostSharedLibs
 endif
 
 CommonSources = files(
