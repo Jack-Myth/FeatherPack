@@ -56,7 +56,7 @@ JSON paths resolve from the manifest's parent directory. Command-line paths reso
 | `output`, `outputDir` | `-o`, `--output`, `--output-dir` | Choose one. Either CLI option overrides both JSON output settings. Projects default to `<name>.exe` beside the manifest |
 | `gui` | `--gui`, `--console`, `--no-gui` | Boolean, default false |
 | `icon`, `uac`, `stub` | `--icon`, `--no-icon`, `--uac`, `--admin`, `--no-uac`, `--stub` | Optional ICO, Windows UAC manifest level (`asInvoker`, `highestAvailable`, `requireAdministrator`), and custom executable template |
-| `aot`, `cpu`, `featherc` | `--aot`, `--no-aot`, `--cpu`, `--featherc` | AOT defaults to false. CPU is generic, v3 or native |
+| `aot`, `cpu`, `featherc` | `--aot`, `--aot=fnc`, `--aot=static`, `--no-aot`, `--cpu`, `--featherc` | AOT defaults to false. `--aot` / `true` / `"fnc"` compiles scripts to `.fnc` using the interpreter-free AOT stub; `--aot=static` / `"static"` statically links all scripts directly into the executable (zero temp `.fnc` extraction). CPU is generic, v3 or native |
 | `compress` | `--compress`, `--no-compress` | none, fast, default or best |
 | `verbose` | `-v`, `--verbose`, `--no-verbose` | Boolean, default false |
 | `modules` | `--modules` | Module search directories. CLI directories replace project directories. The SDK module directory remains the final fallback |

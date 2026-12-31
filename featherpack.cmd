@@ -13,7 +13,7 @@ set "FEATHER_BUILD=%FEATHER_BUILD:/=\%"
 rem The source compiler resolves bare imports from the executable's modules directory.
 set "RUNNER=%FEATHERPACK_BIN_DIR%\runner"
 set "FEATHER_EXE=%RUNNER%\feather.exe"
-robocopy "%FEATHER_BUILD%" "%RUNNER%" feather.exe /R:0 /W:0 >nul
+robocopy "%FEATHER_BUILD%" "%RUNNER%" feather.exe *.dll /R:0 /W:0 >nul
 if errorlevel 8 exit /b 1
 robocopy "%FEATHER_BUILD%\modules" "%RUNNER%\modules" /E /R:0 /W:0 >nul
 if errorlevel 8 exit /b 1

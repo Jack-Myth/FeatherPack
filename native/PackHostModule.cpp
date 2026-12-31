@@ -123,10 +123,16 @@ void CollectLocalPeDependencies(
         auto Key = LowerAscii(DllName);
         if (!VisitedLower.insert(Key).second) continue;
         auto Candidate = SearchDir / FileModulePath::FromUtf8(DllName);
+        if (!std::filesystem::is_regular_file(Candidate) && SearchDir.has_parent_path()) {
+            auto ParentCandidate = SearchDir.parent_path() / FileModulePath::FromUtf8(DllName);
+            if (std::filesystem::is_regular_file(ParentCandidate)) {
+                Candidate = std::move(ParentCandidate);
+            }
+        }
         if (std::filesystem::is_regular_file(Candidate)) {
             auto Canonical = std::filesystem::canonical(Candidate);
             SharedBinaries.try_emplace(DllName, Canonical);
-            CollectLocalPeDependencies(Canonical, SearchDir, SharedBinaries, VisitedLower);
+            CollectLocalPeDependencies(Canonical, Canonical.parent_path(), SharedBinaries, VisitedLower);
         }
     }
 }
@@ -315,10 +321,39 @@ void Export(NativeRegistry& Module) {
 #endif
     });
 
-    Module.Function("DefaultStubPath", {T::String, {{"gui", T::Bool, Value::Bool(false)}}}, [](NativeCallFrame& Frame) {
+    Module.Function("DefaultStubPath",
+                    {T::String, {{"gui", T::Bool, Value::Bool(false)}, {"aot", T::Bool, Value::Bool(false)}}},
+                    [](NativeCallFrame& Frame) {
         bool Gui = Frame.ArgumentOrDefault(0).AsBool();
-        auto Path = CurrentDllDirectory() / (Gui ? "featherpack-stub-gui.exe" : "featherpack-stub.exe");
+        bool Aot = Frame.ArgumentOrDefault(1).AsBool();
+        const char* Name = Aot ? (Gui ? "featherpack-stub-aot-gui.exe" : "featherpack-stub-aot.exe")
+                               : (Gui ? "featherpack-stub-gui.exe" : "featherpack-stub.exe");
+        auto Path = CurrentDllDirectory() / Name;
         return Value::String(FileModulePath::ToUtf8(Path));
+    });
+
+    Module.Function("DefaultStaticStubLibPath", {T::String, {{"gui", T::Bool, Value::Bool(false)}}},
+                    [](NativeCallFrame& Frame) {
+        bool Gui = Frame.ArgumentOrDefault(0).AsBool();
+        auto Path = CurrentDllDirectory() /
+                    (Gui ? "libfeatherpack_stub_static_gui.a" : "libfeatherpack_stub_static.a");
+        return Value::String(FileModulePath::ToUtf8(Path));
+    });
+
+    Module.Function("DefaultRuntimeDir", {T::String, {}}, [](NativeCallFrame&) {
+#ifdef FEATHERPACK_DEFAULT_RUNTIME_DIR
+        return Value::String(FEATHERPACK_DEFAULT_RUNTIME_DIR);
+#else
+        return Value::String(FileModulePath::ToUtf8(CurrentDllDirectory()));
+#endif
+    });
+
+    Module.Function("DefaultZstdLibPath", {T::String, {}}, [](NativeCallFrame&) {
+#ifdef FEATHERPACK_DEFAULT_ZSTD_LIB
+        return Value::String(FEATHERPACK_DEFAULT_ZSTD_LIB);
+#else
+        return Value::String(FileModulePath::ToUtf8(CurrentDllDirectory() / "libzstd.a"));
+#endif
     });
 
     Module.Function("AnalyzeAndCompile",

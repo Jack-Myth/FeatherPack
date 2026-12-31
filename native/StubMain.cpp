@@ -6,6 +6,9 @@
 #if FEATHER_ENABLE_AOT
 #include <Feather/Aot.h>
 #endif
+#ifdef FEATHERPACK_STATIC_AOT
+extern "C" const FeatherAotHeader* FeatherAotQueryStaticBundle();
+#endif
 #include <Feather/FileModulePath.hpp>
 #include <Feather/Import.h>
 #include <Feather/Program.h>
@@ -106,6 +109,9 @@ struct BundleData {
     std::filesystem::path EntryAotPath;
     std::map<std::string, std::span<const std::uint8_t>> ScriptModules;
     std::map<std::string, std::filesystem::path> ScriptAotPaths;
+#if FEATHER_ENABLE_AOT
+    std::map<std::string, std::shared_ptr<const Aot::NativeImage>> StaticAotModules;
+#endif
     std::vector<std::unique_ptr<std::vector<std::uint8_t>>> OwnedBuffers;
     std::filesystem::path ModulesDir;
     RuntimeAssetIndex AssetIndex;
@@ -202,9 +208,11 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
         }
     }
 
+#ifndef FEATHERPACK_STATIC_AOT
     if (!HasEntry) {
         throw std::runtime_error("bundle contains no entry script");
     }
+#endif
 
     if (NeedsDiskExtract) {
         const auto& Root = Extraction.Create();
@@ -366,7 +374,11 @@ private:
             }
             // Check bundled bare-name script modules (e.g. "delegate").
             std::string BareId(Specifier);
-            if (Bundle.ScriptModules.contains(BareId) || Bundle.ScriptAotPaths.contains(BareId)) {
+            if (Bundle.ScriptModules.contains(BareId) || Bundle.ScriptAotPaths.contains(BareId)
+#if FEATHER_ENABLE_AOT
+                || Bundle.StaticAotModules.contains(BareId)
+#endif
+            ) {
                 return LoadScriptById(BareId, true);
             }
             return Value::Error("bundled module not found: " + std::string(Specifier));
@@ -389,17 +401,24 @@ private:
         CompiledProgram Program;
 #if FEATHER_ENABLE_AOT
         std::shared_ptr<const Aot::NativeImage> Image;
-        if (auto AotIt = Bundle.ScriptAotPaths.find(Id); AotIt != Bundle.ScriptAotPaths.end()) {
+        if (auto StaticIt = Bundle.StaticAotModules.find(Id); StaticIt != Bundle.StaticAotModules.end()) {
+            Image = StaticIt->second;
+            Program = Image->Program;
+        } else if (auto AotIt = Bundle.ScriptAotPaths.find(Id); AotIt != Bundle.ScriptAotPaths.end()) {
             Image = Aot::NativeImage::Load(AotIt->second);
             Program = Image->Program;
         } else
 #endif
         {
+#ifdef FEATHERPACK_AOT_ONLY
+            throw std::runtime_error("AOT-only stub cannot execute bytecode module: " + Id);
+#else
             auto It = Bundle.ScriptModules.find(Id);
             if (It == Bundle.ScriptModules.end()) {
                 return Value::Error("bundled script module not found: " + Id);
             }
             Program = DeserializeProgram(It->second);
+#endif
         }
 
         if (Program.UsesQuickOperators) {
@@ -453,18 +472,33 @@ int RunStub(std::vector<std::string> ScriptArgs) {
         CompiledProgram EntryProgram;
 #if FEATHER_ENABLE_AOT
         std::shared_ptr<const Aot::NativeImage> EntryImage;
+#ifdef FEATHERPACK_STATIC_AOT
+        auto StaticBundle = Aot::NativeBundle::OpenStatic(FeatherAotQueryStaticBundle());
+        EntryImage = StaticBundle.Entry;
+        EntryProgram = EntryImage->Program;
+        for (auto& [ModId, ModImg] : StaticBundle.Modules) {
+            Bundle.StaticAotModules.emplace(ModId, std::move(ModImg));
+        }
+#else
         if (Bundle.EntryIsAot) {
             EntryImage = Aot::NativeImage::Load(Bundle.EntryAotPath);
             EntryProgram = EntryImage->Program;
         } else
+#endif
 #else
         if (Bundle.EntryIsAot) {
             throw std::runtime_error("this stub was built without AOT support");
         }
 #endif
+#ifndef FEATHERPACK_STATIC_AOT
         {
+#ifdef FEATHERPACK_AOT_ONLY
+            throw std::runtime_error("AOT-only stub requires AOT-compiled entry");
+#else
             EntryProgram = DeserializeProgram(Bundle.EntryBytecode);
+#endif
         }
+#endif
 
         if (EntryProgram.UsesQuickOperators) {
             throw std::runtime_error("entry script uses unsupported quick operators");

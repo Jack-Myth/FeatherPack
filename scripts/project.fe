@@ -71,7 +71,30 @@ class Manifest {
         if (!skip.Contains("gui")) { opts.Gui = this.Flag("gui"); }
         if (!skip.Contains("extractAssets")) { opts.ExtractAssets = this.Flag("extractAssets", true); }
         if (!skip.Contains("verbose")) { opts.Verbose = this.Flag("verbose"); }
-        if (!skip.Contains("aot")) { opts.Aot = this.Flag("aot"); }
+        if (!skip.Contains("aot")) {
+            var aotVal: dynamic = json.GetOrDefault(this.data, "aot", false);
+            if (aotVal is bool) {
+                opts.Aot = aotVal as bool;
+                if (opts.Aot) { opts.AotMode = "fnc"; }
+                else { opts.AotMode = ""; }
+            } else if (aotVal is string) {
+                var mode = (aotVal as string).ToLower();
+                if (mode == "" || mode == "none" || mode == "off" || mode == "false") {
+                    opts.Aot = false;
+                    opts.AotMode = "";
+                } else if (mode == "fnc" || mode == "true") {
+                    opts.Aot = true;
+                    opts.AotMode = "fnc";
+                } else if (mode == "static") {
+                    opts.Aot = true;
+                    opts.AotMode = "static";
+                } else {
+                    throw Error("aot must be a boolean, \"fnc\", or \"static\"");
+                }
+            } else {
+                throw Error("aot must be a boolean, \"fnc\", or \"static\"");
+            }
+        }
         if (!skip.Contains("icon")) { opts.Icon = this.Path("icon"); }
         if (!skip.Contains("uac")) { opts.Uac = this.String("uac"); }
         if (!skip.Contains("cpu")) { opts.Cpu = this.String("cpu","generic"); }

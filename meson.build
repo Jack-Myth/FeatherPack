@@ -30,12 +30,17 @@ endif
 FeatherIncArgs = [
   '-I' + FeatherRoot + '/include',
   '-I' + FeatherBuild + '/include',
-  '-DFEATHER_STATIC',
   '-DFEATHERPACK_DEFAULT_MODULES_DIR="' + FeatherBuild + '/modules"',
   '-DFEATHERPACK_DEFAULT_FEATHERC="' + FeatherBuild + '/featherc.exe"',
+  '-DFEATHERPACK_DEFAULT_RUNTIME_DIR="' + FeatherBuild + '"',
+  '-DFEATHERPACK_DEFAULT_ZSTD_LIB="' + (meson.current_build_dir() / 'subprojects/zstd-1.6.0/build/meson/lib/libzstd.a').replace('\\', '/') + '"',
 ]
 
-FeatherLibPath = FeatherBuild + '/libfeather.a'
+FeatherStaticLibPath = FeatherBuild + '/libfeather.a'
+FeatherRuntimeLibPath = FeatherBuild + '/libfeather_runtime.a'
+HasStaticFeather = Fs.is_file(FeatherStaticLibPath)
+HasAotRuntime = Fs.is_file(FeatherRuntimeLibPath)
+
 WinLibs = []
 GuiLibs = []
 if host_machine.system() == 'windows'
@@ -51,6 +56,7 @@ ZstdDep = dependency(
   static : true,
   default_options : [
     'default_library=static',
+    'b_lto=false',
     'bin_programs=false',
     'bin_tests=false',
     'bin_contrib=false',
@@ -58,11 +64,31 @@ ZstdDep = dependency(
   allow_fallback : true,
 )
 
-FeatherDep = declare_dependency(
-  compile_args : FeatherIncArgs,
-  link_args : [FeatherLibPath],
-  dependencies : WinLibs + [ZstdDep],
-)
+if HasStaticFeather
+  FeatherDep = declare_dependency(
+    compile_args : FeatherIncArgs + ['-DFEATHER_STATIC'],
+    link_args : [FeatherStaticLibPath],
+    dependencies : WinLibs + [ZstdDep],
+  )
+  FeatherLinkDepends = [FeatherStaticLibPath]
+  PackHostDep = FeatherDep
+  PackHostLinkDepends = FeatherLinkDepends
+else
+  FeatherSharedImport = FeatherBuild + '/libfeather.lib'
+  FeatherCompilerImport = FeatherBuild + '/feather_compiler.lib'
+  FeatherDep = declare_dependency(
+    compile_args : FeatherIncArgs,
+    link_args : [FeatherSharedImport],
+    dependencies : WinLibs + [ZstdDep],
+  )
+  FeatherLinkDepends = [FeatherSharedImport]
+  PackHostDep = declare_dependency(
+    compile_args : FeatherIncArgs,
+    link_args : [FeatherSharedImport, FeatherCompilerImport],
+    dependencies : WinLibs + [ZstdDep],
+  )
+  PackHostLinkDepends = [FeatherSharedImport, FeatherCompilerImport]
+endif
 
 CommonSources = files(
   'native/BundleFormat.cpp',
@@ -70,26 +96,77 @@ CommonSources = files(
   'native/NativeLoader.cpp',
 )
 
-# 1. Runtime Stub (Console subsystem)
+# 1. Runtime Stub (Console subsystem, bytecode + JIT)
 StubConsole = executable(
   'featherpack-stub',
   files('native/StubMain.cpp') + CommonSources,
   dependencies : [FeatherDep],
-  link_depends : FeatherLibPath,
+  link_depends : FeatherLinkDepends,
   win_subsystem : 'console',
 )
 
-# 2. Runtime Stub (Windows GUI subsystem - no console window)
+# 2. Runtime Stub (Windows GUI subsystem - no console window, bytecode + JIT)
 StubGui = executable(
   'featherpack-stub-gui',
   files('native/StubMain.cpp') + CommonSources,
   cpp_args : ['-DFEATHERPACK_GUI=1'],
   dependencies : [FeatherDep] + GuiLibs,
-  link_depends : FeatherLibPath,
+  link_depends : FeatherLinkDepends,
   win_subsystem : 'windows',
 )
 
-# 3. Native module for FeatherPack scripts: packhost.felib.dll
+# 3. Interpreter-free AOT Stubs (Stage A: prebuilt exe + .fnc) and Static AOT Stub Libraries (Stage B: linked with bundle.obj)
+if HasAotRuntime
+  AotRuntimeCompileArgs = FeatherIncArgs + [
+    '-DFEATHER_STATIC',
+    '-DFEATHER_ENABLE_INTERPRETER=0',
+    '-DFEATHER_ENABLE_COMPILER=0',
+    '-DFEATHER_ENABLE_JIT=0',
+    '-DFEATHER_ENABLE_DEBUGGER=0',
+    '-DFEATHER_ENABLE_AOT=1',
+    '-DFEATHERPACK_AOT_ONLY=1',
+  ]
+  FeatherAotRuntimeDep = declare_dependency(
+    compile_args : AotRuntimeCompileArgs,
+    link_args : [FeatherRuntimeLibPath],
+    dependencies : WinLibs + [ZstdDep],
+  )
+  StubAotConsole = executable(
+    'featherpack-stub-aot',
+    files('native/StubMain.cpp') + CommonSources,
+    override_options : ['b_lto=false'],
+    dependencies : [FeatherAotRuntimeDep],
+    link_depends : [FeatherRuntimeLibPath],
+    win_subsystem : 'console',
+  )
+  StubAotGui = executable(
+    'featherpack-stub-aot-gui',
+    files('native/StubMain.cpp') + CommonSources,
+    override_options : ['b_lto=false'],
+    cpp_args : ['-DFEATHERPACK_GUI=1'],
+    dependencies : [FeatherAotRuntimeDep] + GuiLibs,
+    link_depends : [FeatherRuntimeLibPath],
+    win_subsystem : 'windows',
+  )
+  StubStaticConsole = static_library(
+    'libfeatherpack_stub_static',
+    files('native/StubMain.cpp') + CommonSources,
+    name_prefix : '',
+    override_options : ['b_lto=false'],
+    cpp_args : AotRuntimeCompileArgs + ['-DFEATHERPACK_STATIC_AOT=1'],
+    dependencies : [ZstdDep],
+  )
+  StubStaticGui = static_library(
+    'libfeatherpack_stub_static_gui',
+    files('native/StubMain.cpp') + CommonSources,
+    name_prefix : '',
+    override_options : ['b_lto=false'],
+    cpp_args : AotRuntimeCompileArgs + ['-DFEATHERPACK_STATIC_AOT=1', '-DFEATHERPACK_GUI=1'],
+    dependencies : [ZstdDep],
+  )
+endif
+
+# 4. Native module for FeatherPack scripts: packhost.felib.dll
 if host_machine.system() == 'windows'
   NativeSuffix = 'dll'
 elif host_machine.system() == 'darwin'
@@ -102,6 +179,6 @@ PackHostModule = shared_module(
   files('native/PackHostModule.cpp') + CommonSources,
   name_prefix : '',
   name_suffix : NativeSuffix,
-  dependencies : [FeatherDep],
-  link_depends : FeatherLibPath,
+  dependencies : [PackHostDep],
+  link_depends : PackHostLinkDepends,
 )

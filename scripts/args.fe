@@ -39,6 +39,7 @@ export class PackOptions {
     var StubPath = "";
     var FeathercPath = "";
     var Aot = false;
+    var AotMode = "";
     var Cpu = "generic";
     var CompressionLevel = 9;
     var Gui = false;
@@ -80,7 +81,7 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --uac <level>             Windows UAC level: asInvoker, highestAvailable, requireAdministrator");
     stdio.Console.PrintLine("  --admin                   Shorthand for --uac requireAdministrator");
     stdio.Console.PrintLine("  --stub <path>             Custom stub executable path");
-    stdio.Console.PrintLine("  --aot                     Compile scripts to native AOT (.fnc) via featherc");
+    stdio.Console.PrintLine("  --aot[=fnc|static]        Compile scripts to native AOT (default: fnc with interpreter-free stub; static links scripts into exe)");
     stdio.Console.PrintLine("  --cpu <generic|v3|native> Target x86-64 ISA level for --aot (default: generic)");
     stdio.Console.PrintLine("  --featherc <path>         Custom featherc executable path for --aot");
     stdio.Console.PrintLine("  --compress <mode>         Zstd compression: none, fast, default, best (default: default)");
@@ -124,8 +125,17 @@ export def ParseArgs(args: Array<string>): PackOptions {
         if (arg=="--gui" || arg=="--console" || arg=="--no-gui") {
             opts.Gui = arg=="--gui";
             opts.Overrides.Add("gui");
-        } else if (arg=="--aot" || arg=="--no-aot") {
-            opts.Aot = arg=="--aot";
+        } else if (arg=="--aot" || arg=="--aot=fnc" || arg=="--aot=static" || arg=="--no-aot") {
+            if (arg=="--no-aot") {
+                opts.Aot = false;
+                opts.AotMode = "";
+            } else if (arg=="--aot=static") {
+                opts.Aot = true;
+                opts.AotMode = "static";
+            } else {
+                opts.Aot = true;
+                opts.AotMode = "fnc";
+            }
             opts.Overrides.Add("aot");
         } else if (arg=="-v" || arg=="--verbose" || arg=="--no-verbose") {
             opts.Verbose = arg!="--no-verbose";

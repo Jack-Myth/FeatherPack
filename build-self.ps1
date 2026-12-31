@@ -40,6 +40,21 @@ try {
         "--add-asset", "build\featherpack-stub-gui.exe",
         "-v"
     )
+    if (Test-Path "build\featherpack-stub-aot.exe") {
+        $packArgs += @("--add-asset", "build\featherpack-stub-aot.exe")
+    }
+    if (Test-Path "build\featherpack-stub-aot-gui.exe") {
+        $packArgs += @("--add-asset", "build\featherpack-stub-aot-gui.exe")
+    }
+    if (Test-Path "build\libfeatherpack_stub_static.a") {
+        $packArgs += @("--add-asset", "build\libfeatherpack_stub_static.a")
+    }
+    if (Test-Path "build\libfeatherpack_stub_static_gui.a") {
+        $packArgs += @("--add-asset", "build\libfeatherpack_stub_static_gui.a")
+    }
+    if (Test-Path "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a") {
+        $packArgs += @("--add-asset", "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a>libzstd.a")
+    }
     if ($Aot) {
         $packArgs += "--aot"
     }
