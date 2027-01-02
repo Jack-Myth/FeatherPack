@@ -43,6 +43,11 @@ export class PackOptions {
     var Cpu = "generic";
     var CompressionLevel = 9;
     var Gui = false;
+    var Splash = false;
+    var SplashTitle = "";
+    var SplashTitleSet = false;
+    var SplashShowIcon = true;
+    var SplashDelayMs = 150;
     var ExtractAssets = true;
     var Verbose = false;
     var Help = false;
@@ -87,6 +92,11 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --compress <mode>         Zstd compression: none, fast, default, best (default: default)");
     stdio.Console.PrintLine("  --no-compress             Disable bundle compression");
     stdio.Console.PrintLine("  --gui                     Use Windows GUI subsystem stub (no console window)");
+    stdio.Console.PrintLine("  --splash                  Show a lightweight native progress window while extracting (GUI stub)");
+    stdio.Console.PrintLine("  --splash-title <text>     Custom title text for the splash progress window (empty string hides text)");
+    stdio.Console.PrintLine("  --splash-icon             Show application icon in the splash window (default)");
+    stdio.Console.PrintLine("  --splash-no-icon          Hide application icon in the splash window");
+    stdio.Console.PrintLine("  --splash-delay <ms>       Delay before showing splash window in ms (default: 150; 0 = immediate)");
     stdio.Console.PrintLine("  --add-module <name>       Include an extra native module by bare name (repeatable)");
     stdio.Console.PrintLine("  --add-binary <file>       Include an extra DLL/shared binary (repeatable)");
     stdio.Console.PrintLine("  --add-asset <source>      Bundle a file or directory under its own name (repeatable)");
@@ -95,7 +105,7 @@ export def PrintUsage() {
     stdio.Console.PrintLine("  --add-lazy-asset <spec>   Bundle a file or directory on-demand (not extracted at startup; read via `import featherpack`)");
     stdio.Console.PrintLine("  --no-extract-assets       Treat all bundled assets as lazy (do not extract assets at startup)");
     stdio.Console.PrintLine("  -v, --verbose             Print detailed bundle manifest");
-    stdio.Console.PrintLine("  --console --no-icon --no-uac --no-aot --no-verbose   Disable project settings");
+    stdio.Console.PrintLine("  --console --no-splash --no-icon --no-uac --no-aot --no-verbose   Disable project settings");
     stdio.Console.PrintLine("  --clear-assets --clear-lazy-assets --clear-binaries --clear-extra-modules   Omit corresponding project lists");
     stdio.Console.PrintLine("  -h, --help                Show this help message");
 }
@@ -106,7 +116,8 @@ export def ParseArgs(args: Array<string>): PackOptions {
     var build = args.Length>0 && args[0]=="build";
     if (build) { i = 1; }
     var takesValue = ["-o","--output","--output-dir","--entry","--name","--modules","--icon","--uac",
-                      "--stub","--featherc","--cpu","--compress","--add-module","--add-binary","--add-asset","--add-lazy-asset"];
+                      "--stub","--featherc","--cpu","--compress","--splash-title","--splash-delay",
+                      "--add-module","--add-binary","--add-asset","--add-lazy-asset"];
     while (i < args.Length) {
         var arg = args[i];
         i += 1;
@@ -116,7 +127,7 @@ export def ParseArgs(args: Array<string>): PackOptions {
         }
         var value = "";
         if (takesValue.Contains(arg)) {
-            if (i>=args.Length || args[i]=="" || args[i].StartsWith("-")) {
+            if (i>=args.Length || (arg!="--splash-title" && args[i]=="") || args[i].StartsWith("-")) {
                 throw Error("missing value for " + arg);
             }
             value = args[i];
@@ -125,6 +136,21 @@ export def ParseArgs(args: Array<string>): PackOptions {
         if (arg=="--gui" || arg=="--console" || arg=="--no-gui") {
             opts.Gui = arg=="--gui";
             opts.Overrides.Add("gui");
+        } else if (arg=="--splash" || arg=="--no-splash") {
+            opts.Splash = arg=="--splash";
+            opts.Overrides.Add("splash");
+        } else if (arg=="--splash-title") {
+            opts.SplashTitle = value;
+            opts.SplashTitleSet = true;
+            opts.Overrides.Add("splashTitle");
+        } else if (arg=="--splash-icon" || arg=="--splash-no-icon") {
+            opts.SplashShowIcon = arg=="--splash-icon";
+            opts.Overrides.Add("splashShowIcon");
+        } else if (arg=="--splash-delay") {
+            var ms = value as number;
+            if (ms < 0) { throw Error("--splash-delay must be non-negative"); }
+            opts.SplashDelayMs = ms;
+            opts.Overrides.Add("splashDelayMs");
         } else if (arg=="--aot" || arg=="--aot=fnc" || arg=="--aot=static" || arg=="--no-aot") {
             if (arg=="--no-aot") {
                 opts.Aot = false;

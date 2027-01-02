@@ -18,6 +18,7 @@ enum class EntryKind : std::uint8_t {
     EntryAot = 5,
     ScriptAot = 6,
     LazyAsset = 7,
+    Metadata = 8,
 };
 
 enum class CompressionKind : std::uint8_t {

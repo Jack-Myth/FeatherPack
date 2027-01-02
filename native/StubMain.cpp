@@ -1,6 +1,7 @@
 #include "BundleFormat.hpp"
 #include "FeatherPackRuntimeModule.hpp"
 #include "NativeLoader.hpp"
+#include "SplashWindow.hpp"
 
 #include <Feather/Config.h>
 #if FEATHER_ENABLE_INTERPRETER && !defined(FEATHERPACK_AOT_ONLY)
@@ -21,17 +22,21 @@ extern "C" const FeatherAotHeader* FeatherAotQueryStaticBundle();
 #include <Feather/Runtime.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -123,21 +128,6 @@ struct BundleData {
     RuntimeAssetIndex AssetIndex;
 };
 
-void WriteBytesFile(const std::filesystem::path& Path, std::span<const std::uint8_t> Data) {
-    std::filesystem::create_directories(Path.parent_path());
-    std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
-    if (!Out) {
-        throw std::runtime_error("cannot write extracted file: " + FileModulePath::ToUtf8(Path));
-    }
-    if (!Data.empty()) {
-        Out.write(reinterpret_cast<const char*>(Data.data()), static_cast<std::streamsize>(Data.size()));
-    }
-    Out.close();
-    if (!Out) {
-        throw std::runtime_error("failed writing extracted file: " + FileModulePath::ToUtf8(Path));
-    }
-}
-
 std::filesystem::path BundleOutputPath(const std::filesystem::path& Root, std::string_view Name) {
     const auto Path = FileModulePath::FromUtf8(Name);
     const auto Invalid = [&] {
@@ -158,6 +148,56 @@ std::filesystem::path BundleOutputPath(const std::filesystem::path& Root, std::s
     return Root / Path;
 }
 
+struct ExtractTask {
+    const BundleViewEntry* Entry = nullptr;
+    std::filesystem::path Dest;
+};
+
+void RunParallelExtraction(const std::vector<ExtractTask>& Tasks) {
+    if (Tasks.empty()) return;
+
+    std::set<std::filesystem::path> ParentDirs;
+    for (const auto& Task : Tasks) {
+        auto Parent = Task.Dest.parent_path();
+        if (!Parent.empty()) ParentDirs.insert(std::move(Parent));
+    }
+    for (const auto& Dir : ParentDirs) {
+        std::filesystem::create_directories(Dir);
+    }
+
+    std::atomic<std::size_t> NextIndex{0};
+    std::atomic<bool> Failed{false};
+    std::mutex ErrorMutex;
+    std::exception_ptr FirstError;
+
+    auto Worker = [&]() {
+        while (!Failed.load(std::memory_order_relaxed)) {
+            std::size_t Idx = NextIndex.fetch_add(1, std::memory_order_relaxed);
+            if (Idx >= Tasks.size()) break;
+            try {
+                ExtractEntryToFile(*Tasks[Idx].Entry, Tasks[Idx].Dest);
+            } catch (...) {
+                Failed.store(true, std::memory_order_relaxed);
+                std::lock_guard<std::mutex> Lock(ErrorMutex);
+                if (!FirstError) FirstError = std::current_exception();
+                return;
+            }
+        }
+    };
+
+    unsigned int Hw = std::thread::hardware_concurrency();
+    std::size_t WorkerCount = std::min<std::size_t>(Tasks.size(), std::clamp(Hw ? Hw : 4u, 2u, 6u));
+    if (WorkerCount <= 1) {
+        Worker();
+    } else {
+        std::vector<std::thread> Threads;
+        Threads.reserve(WorkerCount);
+        for (std::size_t I = 0; I < WorkerCount; ++I) Threads.emplace_back(Worker);
+        for (auto& T : Threads) T.join();
+    }
+    if (FirstError) std::rethrow_exception(FirstError);
+}
+
 BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction) {
     BundleData Data;
 
@@ -169,15 +209,6 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
         std::span<const std::uint8_t> ViewSpan(Dec->data(), Dec->size());
         Data.OwnedBuffers.push_back(std::move(Dec));
         return ViewSpan;
-    };
-
-    auto WriteEntryFile = [](const std::filesystem::path& Target, const BundleViewEntry& Entry) {
-        if (Entry.Compression == CompressionKind::None) {
-            WriteBytesFile(Target, Entry.Data);
-        } else {
-            auto Dec = DecompressEntry(Entry);
-            WriteBytesFile(Target, Dec);
-        }
     };
 
     bool NeedsDiskExtract = false;
@@ -211,6 +242,8 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
         case EntryKind::LazyAsset:
             Data.AssetIndex.Add(Entry);
             break;
+        case EntryKind::Metadata:
+            break;
         }
     }
 
@@ -226,22 +259,25 @@ BundleData PrepareBundle(const BundleView& View, ExtractionDirectory& Extraction
         Data.AssetIndex.BundleDir = FileModulePath::ToUtf8(Root);
         const auto AotDir = Root / "aot";
 
+        std::vector<ExtractTask> Tasks;
         std::size_t AotModuleIndex = 0;
         for (const auto& Entry : View.Entries) {
             if (Entry.Kind == EntryKind::EntryAot) {
                 auto Target = AotDir / "entry.fnc";
                 Data.EntryAotPath = Target;
-                WriteEntryFile(Target, Entry);
+                Tasks.push_back(ExtractTask{&Entry, std::move(Target)});
             } else if (Entry.Kind == EntryKind::ScriptAot) {
                 auto Target = AotDir / ("mod_" + std::to_string(AotModuleIndex++) + ".fnc");
                 Data.ScriptAotPaths.emplace(Entry.Path, Target);
-                WriteEntryFile(Target, Entry);
+                Tasks.push_back(ExtractTask{&Entry, std::move(Target)});
             } else if (Entry.Kind == EntryKind::NativeModule || Entry.Kind == EntryKind::SharedBinary) {
-                WriteEntryFile(BundleOutputPath(Data.ModulesDir, Entry.Path), Entry);
+                Tasks.push_back(ExtractTask{&Entry, BundleOutputPath(Data.ModulesDir, Entry.Path)});
             } else if (Entry.Kind == EntryKind::Asset) {
-                WriteEntryFile(BundleOutputPath(Root, Entry.Path), Entry);
+                Tasks.push_back(ExtractTask{&Entry, BundleOutputPath(Root, Entry.Path)});
             }
         }
+
+        RunParallelExtraction(Tasks);
 
 #ifdef _WIN32
         if (!SetEnvironmentVariableW(L"FEATHER_BUNDLE_DIR", Root.c_str())) {
@@ -474,6 +510,7 @@ int RunStub(std::vector<std::string> ScriptArgs) {
 #endif
         auto RawBundle = ReadSelfBundleResource();
         auto View = ParseBundle(RawBundle);
+        SplashScope Splash(ReadSplashConfig(View));
         // The VM, native libraries, and AOT images release their handles before extraction is removed.
         ExtractionDirectory Extraction;
         auto Bundle = PrepareBundle(View, Extraction);

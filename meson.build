@@ -50,6 +50,7 @@ if host_machine.system() == 'windows'
   GuiLibs += [
     Cpp.find_library('shell32', required : true),
     Cpp.find_library('user32', required : true),
+    Cpp.find_library('gdi32', required : true),
   ]
 endif
 

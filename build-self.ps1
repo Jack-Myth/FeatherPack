@@ -55,6 +55,20 @@ try {
     if (Test-Path "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a") {
         $packArgs += @("--add-asset", "build\subprojects\zstd-1.6.0\build\meson\lib\libzstd.a")
     }
+    if (Test-Path "build\feather-build-path.txt") {
+        $featherBuildDir = (Get-Content "build\feather-build-path.txt" -Raw).Trim()
+        if ($featherBuildDir -and -not (Test-Path (Join-Path $featherBuildDir "libfeather.a"))) {
+            foreach ($dll in @("feather_compiler.dll", "feather_codegen.dll")) {
+                $dllPath = Join-Path $featherBuildDir $dll
+                if (Test-Path $dllPath) {
+                    $packArgs += @("--add-binary", $dllPath)
+                }
+            }
+            if (-not $Aot -and (Test-Path "build\featherpack-stub-aot.exe")) {
+                $Aot = $true
+            }
+        }
+    }
     if ($Aot) {
         $packArgs += "--aot"
     }

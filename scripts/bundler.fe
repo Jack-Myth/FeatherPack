@@ -506,6 +506,23 @@ export def Pack(opts: cliArgs.PackOptions) {
             i = i + 1;
         }
 
+        // 9. Runtime metadata (e.g. startup splash configuration)
+        if (opts.Splash) {
+            var splashTitle = opts.SplashTitle;
+            if (!opts.SplashTitleSet) {
+                splashTitle = "Starting " + opts.Name + "...";
+            }
+            splashTitle = splashTitle.Replace("\r", " ").Replace("\n", " ");
+            var showIconFlag = "0";
+            if (opts.SplashShowIcon) { showIconFlag = "1"; }
+            var metaText = "enabled=1\ntitle=" + splashTitle + "\nshowIcon=" + showIconFlag + "\ndelayMs=" + (opts.SplashDelayMs as string) + "\n";
+            var metaBytes = text.Encode(metaText, text.UTF8);
+            entries.Add(MakeEntry("metadata", "splash", metaBytes));
+            if (opts.Verbose) {
+                stdio.Console.PrintLine(text.Format("  [meta]   splash (title=\"{}\", showIcon={}, delayMs={})", splashTitle, opts.SplashShowIcon, opts.SplashDelayMs));
+            }
+        }
+
         var rawTotal = 0;
         i = 0;
         while (i < entries.Length) {

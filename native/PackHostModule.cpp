@@ -309,6 +309,7 @@ EntryKind ParseKind(std::string_view Name) {
     if (Name == "binary") return EntryKind::SharedBinary;
     if (Name == "asset") return EntryKind::Asset;
     if (Name == "lazy-asset") return EntryKind::LazyAsset;
+    if (Name == "metadata") return EntryKind::Metadata;
     throw std::invalid_argument("unknown bundle entry kind: " + std::string(Name));
 }
 

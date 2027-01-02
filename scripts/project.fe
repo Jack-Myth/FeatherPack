@@ -69,6 +69,40 @@ class Manifest {
             if (opts.Output=="" && opts.OutputDir=="") { opts.OutputDir = this.base; }
         }
         if (!skip.Contains("gui")) { opts.Gui = this.Flag("gui"); }
+        var splashVal: dynamic = json.GetOrDefault(this.data, "splash", null);
+        if (splashVal is bool) {
+            if (!skip.Contains("splash")) { opts.Splash = splashVal as bool; }
+        } else if (splashVal is object) {
+            var splashObj = splashVal as object;
+            if (!skip.Contains("splash")) {
+                var en: dynamic = json.GetOrDefault(splashObj, "enabled", true);
+                if (!(en is bool)) { throw Error("splash.enabled must be a boolean"); }
+                opts.Splash = en as bool;
+            }
+            if (!skip.Contains("splashTitle")) {
+                var ttl: dynamic = json.GetOrDefault(splashObj, "title", null);
+                if (ttl is string) {
+                    opts.SplashTitle = ttl as string;
+                    opts.SplashTitleSet = true;
+                } else if (!(ttl is null)) {
+                    throw Error("splash.title must be a string");
+                }
+            }
+            if (!skip.Contains("splashShowIcon")) {
+                var showIconVal: dynamic = json.GetOrDefault(splashObj, "showIcon", true);
+                if (!(showIconVal is bool)) { throw Error("splash.showIcon must be a boolean"); }
+                opts.SplashShowIcon = showIconVal as bool;
+            }
+            if (!skip.Contains("splashDelayMs")) {
+                var dly: dynamic = json.GetOrDefault(splashObj, "delayMs", 150);
+                if (!(dly is number)) { throw Error("splash.delayMs must be a number"); }
+                var dlyNum = dly as number;
+                if (dlyNum < 0) { throw Error("splash.delayMs must be non-negative"); }
+                opts.SplashDelayMs = dlyNum;
+            }
+        } else if (!(splashVal is null)) {
+            throw Error("splash must be a boolean or an object");
+        }
         if (!skip.Contains("extractAssets")) { opts.ExtractAssets = this.Flag("extractAssets", true); }
         if (!skip.Contains("verbose")) { opts.Verbose = this.Flag("verbose"); }
         if (!skip.Contains("aot")) {

@@ -178,7 +178,7 @@ BundleView ParseBundle(std::span<const std::uint8_t> Bytes) {
             throw std::runtime_error("truncated FPK entry table");
         }
         std::uint8_t RawKind = Bytes[Cursor++];
-        if (RawKind > static_cast<std::uint8_t>(EntryKind::LazyAsset)) {
+        if (RawKind > static_cast<std::uint8_t>(EntryKind::Metadata)) {
             throw std::runtime_error("unknown FPK entry kind");
         }
 
